@@ -5,10 +5,12 @@ steps (each pointing into [MORNING.md](MORNING.md), which has the command,
 what success looks like and how to undo it), the demo, what to say about
 its limits, and what to decide in the meeting.
 
-**Version: second draft, 07:25 UTC.** Nothing is merged into `nido-inbox` tonight, so
-you deploy from the kit's branch. [Section 7](#7-merge-order) gives the
-order for merging the open PRs, and [section 8](#8-integration-rehearsal)
-shows the rehearsal passing on all of them merged locally in that order.
+**Version: third draft, 07:35 UTC.** Nothing is merged into `nido-inbox`
+tonight, so you deploy from the kit's branch. To merge the overnight work,
+[section 7](#7-merge-order) recommends one PR,
+[#174](https://github.com/bitswell-hq/nidohq__nido/pull/174), which brings
+in 37 PRs in order. [Section 8](#8-integration-rehearsal) shows the
+rehearsal passing on it.
 
 ## 1. What is ready
 
@@ -155,6 +157,21 @@ From [NAMES.md](NAMES.md), plus what tonight's work raised:
 
 ## 7. Merge order
 
+**Recommended: one merge,
+[#174](https://github.com/bitswell-hq/nidohq__nido/pull/174) "Integrate the
+overnight inbox work"** (branch `fm/p2p-integration-all`, `612396f2`). It
+merges 37 of the PRs below in this order, each with a merge commit, so each
+shows as merged when #174 lands. The rehearsal passes on a fresh clone of it
+(section 8). Its conflicts were all both sides adding next to each other:
+workspace members, `Cargo.lock`, spec table rows, CLI `mod` lines.
+
+Left out of #174, because each edits the same code as an included PR and
+needs its author to decide: #170 and #172 (invites), #168 (group chats),
+#159 (wake-ups), #162 (private fetch). Merge each after #174, once its
+branch has had `nido-inbox` merged in. Then merge #151, this report.
+
+**Fallback: one PR at a time**, in the order below.
+
 Every open PR against `nido-inbox`, in the order to merge them: the kit
 first (it contains #135, #137, #142 and #143, which close with it), then
 the spikes that add files only, then the stacked PRs, each after the PR it
@@ -219,35 +236,38 @@ landed. Row 39, this report, merges cleanly last.
 
 ## 8. Integration rehearsal
 
-The order above, proved locally: in a temporary clone, start from
-`nido-inbox` (`55122856`), merge each PR's head in turn, then run
-`scripts/morning-rehearsal.sh` on the result.
+`scripts/morning-rehearsal.sh` on two integrations, each on a clone with
+nothing installed beforehand:
 
-- **Merged:** rows 1 to 25 and row 39, 26 PRs in all. Head `832c07a2`.
-- **Not merged (conflicts, see the table):** #153, #154, #170, #172, #157,
-  #160, #166, #167, #171, #173, #168, #159, #162.
+- **#174, `612396f2`:** a fresh clone of branch `fm/p2p-integration-all`
+  from the fork, which is `nido-inbox` (`55122856`) plus 37 PRs. In the
+  same tree, `cargo test --workspace` and `cargo clippy --all-targets -D
+  warnings` pass in `crates/nido-inbox` with `test-stand-ins` on, and so
+  does `cargo fmt --check`.
+- **Clean subset, `832c07a2`:** `nido-inbox` plus only the 26 PRs that merge
+  with no conflict at all (rows 1 to 25 and row 39), done in a temporary
+  local clone.
 
-Result: **all 14 steps pass**, starting from a clone with no installed
-dependencies.
+Result: **all 14 steps pass on both.**
 
-| Step | What | Result |
-|---|---|---|
-| 0 | Preflight: doctor, builds, all test suites | PASS |
-| 1 | Snapshot the zone's DNS | PASS |
-| 2 | Deploy the gateway Worker | PASS |
-| 3 | Set secrets; /health ok | PASS |
-| 4 | Live check: check-gateway (replay and email paths) | PASS |
-| 4b | Optional: external relay (RELAY_URL) | PASS |
-| 5 | Turn on Email Routing for mail.nido.fyi | PASS |
-| 6 | DNS diff: only additions under mail.nido.fyi | PASS |
-| 7 | Meeting inbox, first alias, its routing rule | PASS |
-| 8 | Send a test mail to the alias | PASS |
-| 9 | Confirm the sealed blob arrives and opens | PASS |
-| 10 | Rehearse the demo (live, passkey, test key, offline) | PASS |
-| 10b | Optional final act: Sign in with Nido | PASS |
-| 11 | Teardown back to the snapshot | PASS |
+| Step | What | #174 `612396f2` | Clean subset `832c07a2` |
+|---|---|---|---|
+| 0 | Preflight: doctor, builds, all test suites | PASS | PASS |
+| 1 | Snapshot the zone's DNS | PASS | PASS |
+| 2 | Deploy the gateway Worker | PASS | PASS |
+| 3 | Set secrets; /health ok | PASS | PASS |
+| 4 | Live check: check-gateway (replay and email paths) | PASS | PASS |
+| 4b | Optional: external relay (RELAY_URL) | PASS | PASS |
+| 5 | Turn on Email Routing for mail.nido.fyi | PASS | PASS |
+| 6 | DNS diff: only additions under mail.nido.fyi | PASS | PASS |
+| 7 | Meeting inbox, first alias, its routing rule | PASS | PASS |
+| 8 | Send a test mail to the alias | PASS | PASS |
+| 9 | Confirm the sealed blob arrives and opens | PASS | PASS |
+| 10 | Rehearse the demo (live, passkey, test key, offline) | PASS | PASS |
+| 10b | Optional final act: Sign in with Nido | PASS | PASS |
+| 11 | Teardown back to the snapshot | PASS | PASS |
 
-The same rehearsal also passes on its own on a fresh clone of each deploy
+The rehearsal also passes on its own on a fresh clone of each deploy
 source: the kit (`7c548427`, steps 0 to 11) and the kit with Sign in with
 Nido (`6d4e3dcb`, steps 0 to 11 with 10b).
 
