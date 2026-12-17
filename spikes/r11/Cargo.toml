@@ -1,0 +1,31 @@
+[package]
+name = "spike-r11-guardian-recovery"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Spike R11: a recovery secret split 2-of-3 among guardians with Pedersen VSS"
+
+# Standalone: never part of the repository workspace.
+[workspace]
+
+[dependencies]
+# mikelodder7/vsss-rs: Shamir, Feldman and Pedersen VSS; audits funded by
+# LIT Protocol and Turnkey (per its README).
+vsss-rs = "=6.0.1"
+p256 = { version = "0.14", features = ["arithmetic"] }
+elliptic-curve = { version = "0.14", features = ["arithmetic"] }
+rand = "0.10"
+hkdf = "0.13"
+sha2 = "0.11"
+chacha20poly1305 = "0.11"
+getrandom = "0.4"
+hpke = "=0.15.3"
+
+[features]
+# Mock Perch controller and a cheating-guardian hook, for tests only.
+test-stand-ins = []
+
+[[test]]
+name = "guardians"
+required-features = ["test-stand-ins"]
