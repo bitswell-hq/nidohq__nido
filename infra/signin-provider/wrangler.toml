@@ -1,0 +1,31 @@
+# Sign in with Nido: the OpenID Connect provider. Local only for now
+# (`wrangler dev`); there is no route or deploy target yet.
+name = "nido-signin-provider"
+main = "src/index.ts"
+compatibility_date = "2026-06-01"
+
+[vars]
+ISSUER = "http://localhost:8787"
+RP_ID = "localhost"
+MAIL_DOMAIN = "mail.nido.fyi"
+GATEWAY_URL = "http://127.0.0.1:8790"
+RELAY_URL = "http://127.0.0.1:8790"
+# Labelled stand-ins: test signing key, mock grant checker. The Worker
+# refuses to run without them until the Perch grant checker exists.
+TEST_STAND_INS = "1"
+
+# Secrets (in dev, from the file scripts/dev-secrets.mjs writes):
+#   SIGNING_KEY_JWK      ES256 private JWK; kid starts with "test-"
+#   PAIRWISE_SECRET      key for pairwise subject identifiers
+#   GATEWAY_ADMIN_TOKEN  the gateway's admin credential
+#   CLIENTS              JSON array of registered apps
+
+# Accounts, sign-ins, codes, tokens and grants: one Durable Object, so a
+# code is taken once and a revocation holds everywhere at once.
+[[durable_objects.bindings]]
+name = "PROVIDER_STATE"
+class_name = "ProviderState"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ProviderState"]

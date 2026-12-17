@@ -1,0 +1,35 @@
+[package]
+name = "nido-inbox-core"
+description = "Keys, alias records, HPKE sealing of inbound mail, the mailbox protocol and its relay store for Nido's encrypted alias inbox."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["os-rng"]
+# Seed randomness from the operating system. Off in the gateway's wasm build,
+# which is handed entropy by the Worker runtime instead.
+os-rng = ["dep:getrandom"]
+# Security-weakening stand-ins for tests and demos: a labelled test PRF in
+# place of a passkey, and a mock grant checker. Refused in release builds.
+test-stand-ins = []
+
+[dependencies]
+hpke.workspace = true
+chacha20poly1305.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+sha2.workspace = true
+rand_core.workspace = true
+rand.workspace = true
+getrandom = { workspace = true, optional = true }
+zeroize.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+base64.workspace = true
+subtle.workspace = true
+
+[dev-dependencies]
+nido-inbox-core = { path = ".", features = ["test-stand-ins"] }

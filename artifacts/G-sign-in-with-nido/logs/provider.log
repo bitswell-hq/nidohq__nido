@@ -1,0 +1,68 @@
+Using secrets defined in ../../../../../../../../../../../var/folders/dl/tpw6wbvd18z24n2q2842lb500000gn/T/siwn-work-eP1kQ2/secrets/provider.secrets.env
+Your Worker has access to the following bindings:
+Binding                                        Resource                  Mode
+env.PROVIDER_STATE (ProviderState)             Durable Object            local
+env.ISSUER ("(hidden)")                        Environment Variable      local
+env.RP_ID ("localhost")                        Environment Variable      local
+env.MAIL_DOMAIN ("mail.nido.fyi")              Environment Variable      local
+env.GATEWAY_URL ("(hidden)")                   Environment Variable      local
+env.RELAY_URL ("(hidden)")                     Environment Variable      local
+env.TEST_STAND_INS ("1")                       Environment Variable      local
+env.SIGNING_KEY_JWK ("(hidden)")               Secret                    local
+env.PAIRWISE_SECRET ("(hidden)")               Secret                    local
+env.GATEWAY_ADMIN_TOKEN ("(hidden)")           Secret                    local
+env.CLIENTS ("(hidden)")                       Secret                    local
+
+⎔ Starting local server...
+Wrangler detected this dev session is running in an AI agent.
+The Local Explorer API is available at http://127.0.0.1:18787/cdn-cgi/local/explorer/api
+Useful routes:
+  GET http://127.0.0.1:18787/cdn-cgi/local/explorer/api/local/workers - local Workers and bindings
+  POST http://127.0.0.1:18787/cdn-cgi/local/explorer/api/local/scheduled?worker=<name> - invoke a Worker's scheduled handler; cron is required (see the OpenAPI schema for the full request)
+  GET http://127.0.0.1:18787/cdn-cgi/local/explorer/api/storage/kv/namespaces - KV namespaces
+  GET http://127.0.0.1:18787/cdn-cgi/local/explorer/api/d1/database - D1 databases
+  GET http://127.0.0.1:18787/cdn-cgi/local/explorer/api/r2/buckets - R2 buckets
+  GET http://127.0.0.1:18787/cdn-cgi/local/explorer/api/workers/durable_objects/namespaces - Durable Object namespaces
+  GET http://127.0.0.1:18787/cdn-cgi/local/explorer/api/workflows - Workflows
+  POST http://127.0.0.1:18787/cdn-cgi/local/explorer/api/local/observability/query - run a read-only SQL query (SELECT/WITH only) over captured request traces and console logs. Tables: spans, logs (read attributes via json(attributes)). Example:
+    curl -X POST http://127.0.0.1:18787/cdn-cgi/local/explorer/api/local/observability/query -H 'Content-Type: application/json' -d '{"sql":"SELECT service, name, outcome, duration_ms FROM spans WHERE parent_id IS NULL LIMIT 20"}'
+  POST http://127.0.0.1:18787/cdn-cgi/local/explorer/api/local/observability/clear - clear all captured traces and logs
+If the routes above don't cover what you need, fetch the full OpenAPI schema (large - use only as a last resort):
+  GET http://127.0.0.1:18787/cdn-cgi/local/explorer/api - OpenAPI schema
+[wrangler:info] Ready on http://127.0.0.1:18787
+[wrangler:info] GET /health 200 OK (4ms)
+[wrangler:info] GET /.well-known/openid-configuration 200 OK (2ms)
+[wrangler:info] GET /.well-known/jwks.json 200 OK (1ms)
+[wrangler:info] GET /register 200 OK (3ms)
+[wrangler:info] POST /register/options 200 OK (8ms)
+{"svc":"nido-signin","event":"account_created","pool":5}
+[wrangler:info] POST /register/verify 200 OK (30ms)
+[wrangler:info] GET /.well-known/openid-configuration 200 OK (2ms)
+{"svc":"nido-signin","event":"authorize","client":"demo-notes"}
+[wrangler:info] GET /authorize 200 OK (3ms)
+[wrangler:info] POST /passkey/options 200 OK (4ms)
+{"svc":"nido-signin","event":"passkey_ok","client":"demo-notes"}
+[wrangler:info] POST /authorize/passkey 200 OK (7ms)
+{"svc":"nido-signin","event":"grant_created","grant":"uUW0nRouNh6YnZis","client":"demo-notes","hidden_email":true}
+[wrangler:info] POST /authorize/consent 200 OK (21ms)
+{"svc":"nido-signin","event":"token_code","grant":"uUW0nRouNh6YnZis","client":"demo-notes"}
+[wrangler:info] POST /token 200 OK (7ms)
+[wrangler:info] GET /.well-known/jwks.json 200 OK (1ms)
+{"svc":"nido-signin","event":"token_refresh","grant":"uUW0nRouNh6YnZis","client":"demo-notes"}
+[wrangler:info] POST /token 200 OK (8ms)
+[wrangler:info] GET /account 200 OK (1ms)
+[wrangler:info] GET /account/apps 401 Unauthorized (3ms)
+[wrangler:info] POST /passkey/options 200 OK (3ms)
+{"svc":"nido-signin","event":"account_login"}
+[wrangler:info] POST /account/login 200 OK (5ms)
+[wrangler:info] GET /account/apps 200 OK (4ms)
+{"svc":"nido-signin","event":"grant_revoked","grant":"uUW0nRouNh6YnZis","client":"demo-notes","alias_revoked":true}
+[wrangler:info] POST /account/apps/uUW0nRouNh6YnZis/revoke 200 OK (11ms)
+[wrangler:info] GET /account/apps 200 OK (4ms)
+{"svc":"nido-signin","event":"refresh_refused","grant":"uUW0nRouNh6YnZis","client":"demo-notes","reason":"grant revoked"}
+[wrangler:info] POST /token 400 Bad Request (5ms)
+{"svc":"nido-signin","event":"authorize","client":"demo-notes"}
+[wrangler:info] GET /authorize 200 OK (2ms)
+[wrangler:info] POST /passkey/options 200 OK (3ms)
+{"svc":"nido-signin","event":"passkey_ok","client":"demo-notes"}
+[wrangler:info] POST /authorize/passkey 200 OK (8ms)
