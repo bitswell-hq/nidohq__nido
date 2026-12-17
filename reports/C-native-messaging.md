@@ -168,3 +168,43 @@
 ### Dead ends
 
 - None.
+
+## Rung: multi-device
+
+### Working
+
+- A second (or third) device links to an existing one through a single-use
+  link card. The existing device sends an encrypted archive (contacts,
+  settings, and the history with `--history transfer`; contacts and settings
+  only with `fresh`) through a fresh relay mailbox. The new device restores it,
+  deletes it, and sends back a card per contact, which the existing device
+  passes on inside each contact's session. Each contact then connects to the
+  new device.
+- Afterwards messages to the person reach every device. Each device copies
+  what it sends (texts, reactions, edits, deletes, timers, read receipts) to
+  its other devices, so history and read state stay in step. Cutting the
+  person off cuts off all their devices.
+  `(cd crates/nido-inbox && cargo test -p nido-inbox-messaging --test devices)`
+  and the device steps of `scripts/e2e-messaging.sh` (three CLI homes, one
+  person).
+- `spec/multi-device.md` maps each piece onto MLS leaves, after the MLS
+  decision in https://github.com/bitswell-hq/nidohq__nido/pull/152.
+
+### Could work
+
+- If a contact has several devices of their own, only one of them connects
+  to the new device: each card is single-use, and one card goes per contact.
+  A card per contact device (the counts are in the archive) fixes it.
+- Messages that reach the first device between the archive and the contact
+  connecting are not on the new device. Forwarding received messages to
+  linked devices until the contact connects would close the gap.
+- A contact added or removed on one device after linking: the other keeps
+  the conversation copies, but does not connect or cut off on its own.
+- Unlinking a device: deleting its link mailboxes stops the copies; there is
+  no command yet.
+
+### Dead ends
+
+- Copying the Olm account and sessions to the new device (a clone): two
+  devices advancing the same ratchets diverge on the first message, and one
+  device's acknowledgement deletes the other's mail.

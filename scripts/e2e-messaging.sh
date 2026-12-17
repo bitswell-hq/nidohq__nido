@@ -230,12 +230,56 @@ peer bob msg timer Alice off >/dev/null
 out="$(peer alice msg read)"
 expect_has "$out" "bob turned off disappearing messages" "Alice gets the timer change"
 
+step "a second device for Alice, with her history"
+for who in alice2 alice3; do
+  peer "$who" init --gateway "$RELAY_URL" --test-key --recovery-key-out "$WORK/$who.recovery" >/dev/null
+done
+peer alice2 msg link-card --out "$WORK/alice2.link" >/dev/null
+peer alice msg link "@$WORK/alice2.link" --history transfer >/dev/null
+out="$(peer alice2 msg read)"
+expect_has "$out" "linked to your device .*: 1 contact(s), [1-9][0-9]* message(s) restored" "the archive arrives"
+out="$(peer alice2 msg history bob)"
+expect_has "$out" "\[bob\] four  #" "Bob's old messages are on the new device"
+expect_has "$out" "\[me\] one  #" "and so are Alice's"
+out="$(peer alice msg read)"
+expect_has "$out" "introduced to 1 contact" "the first device passes the new one's card to Bob"
+out="$(peer bob msg read)"
+expect_has "$out" "Alice connected another device" "Bob is told, inside his session with Alice"
+out="$(peer alice2 msg read)"
+expect_has "$out" "bob connected another device" "Bob connects to the new device"
+peer bob msg send Alice "to both of you" >/dev/null
+out="$(peer alice msg read)"
+expect_lines "$out" "[bob] to both of you"
+out="$(peer alice2 msg read)"
+expect_lines "$out" "[bob] to both of you"
+peer alice2 msg send bob "from the second device" >/dev/null
+out="$(peer bob msg read)"
+expect_lines "$out" "[Alice] from the second device"
+out="$(peer alice msg read)"
+expect_lines "$out" "[me to bob] from the second device"
+out="$(peer alice msg devices)"
+expect_has "$out" "^linked " "Alice's first device lists the second"
+
+step "a third device, fresh: contacts but no history"
+peer alice3 msg link-card --out "$WORK/alice3.link" >/dev/null
+peer alice msg link "@$WORK/alice3.link" --history fresh >/dev/null
+out="$(peer alice3 msg read)"
+expect_has "$out" ": 1 contact(s), 0 message(s) restored" "only contacts come over"
+out="$(peer alice3 msg history)"
+[[ -z "$out" ]] || fail "a fresh device shows history: $out"
+log "ok: the fresh device's history is empty"
+out="$(peer alice3 msg contacts)"
+expect_has "$out" "^bob " "and Bob is in its contacts"
+
 step "Bob cuts Alice off"
 peer bob msg remove Alice >/dev/null
 if peer alice msg send bob "are you there?" >/dev/null; then
   fail "a message to a removed contact was accepted"
 fi
 grep -q "mailbox is gone" "$WORK/alice.stderr" || fail "Alice was not told why"
+if peer alice2 msg send bob "and from here?" >/dev/null; then
+  fail "Alice's second device could still write to Bob"
+fi
 log "ok: Alice's send is refused: $(grep 'mailbox is gone' "$WORK/alice.stderr" | tail -1)"
 out="$(peer bob msg read)"
 expect_lines "$out"

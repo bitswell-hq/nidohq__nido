@@ -82,7 +82,9 @@ impl From<Error> for MessengerError {
                 | nido_inbox_core::Error::TooLarge { .. },
             ) => Self::Relay(m),
             Error::Core(_) | Error::Session(_) | Error::Storage(_) => Self::Local(m),
-            Error::UnknownMessage(_) | Error::NotAllowed(_) => Self::Message(m),
+            Error::UnknownMessage(_) | Error::NotAllowed(_) | Error::NotConnected(_) => {
+                Self::Message(m)
+            }
         }
     }
 }
@@ -99,6 +101,8 @@ pub struct Contact {
     pub created_at: u64,
     /// The conversation's disappearing timer in seconds; none when off.
     pub expires_in: Option<u64>,
+    /// How many of their devices this device talks to.
+    pub devices: u32,
 }
 
 #[derive(uniffi::Record)]
@@ -191,6 +195,28 @@ impl From<Update> for ChatUpdate {
                 contact,
                 expires_in,
             } => (contact, "timer", vec![], expires_in.map(|s| s.to_string())),
+            Update::DeviceAdded {
+                contact,
+                fingerprint,
+            } => (contact, "device-added", vec![], Some(fingerprint)),
+            Update::Linked {
+                fingerprint,
+                contacts,
+                messages,
+            } => (
+                String::new(),
+                "linked",
+                vec![],
+                Some(format!(
+                    "{fingerprint}; {contacts} contacts, {messages} messages"
+                )),
+            ),
+            Update::Introduced { contacts } => (
+                String::new(),
+                "introduced",
+                vec![],
+                Some(contacts.to_string()),
+            ),
         };
         Self {
             contact,
@@ -387,6 +413,32 @@ impl Messenger {
         Ok(u32::try_from(n).unwrap_or(u32::MAX))
     }
 
+    /// On a new device: a single-use card that links it to an existing one.
+    pub fn new_link_card(&self) -> Result<String> {
+        Ok(self.lock().link_card()?.to_text())
+    }
+
+    /// On an existing device: link the device that made `card`. It gets the
+    /// contacts and settings, and the history too when `transfer_history`.
+    pub fn link_device(&self, card: String, transfer_history: bool) -> Result<()> {
+        let card = ContactCard::parse(&card)?;
+        let history = if transfer_history {
+            nido_inbox_messaging::History::Transfer
+        } else {
+            nido_inbox_messaging::History::Fresh
+        };
+        Ok(self.lock().link_device(&card, history)?)
+    }
+
+    /// The fingerprints of our other linked devices.
+    pub fn linked_devices(&self) -> Vec<String> {
+        self.lock()
+            .devices()
+            .into_iter()
+            .map(|d| d.fingerprint)
+            .collect()
+    }
+
     /// Read receipts, on by default.
     pub fn set_read_receipts(&self, on: bool) -> Result<()> {
         Ok(self.lock().set_read_receipts(on)?)
@@ -418,6 +470,7 @@ impl Messenger {
                 cut_off: c.cut_off,
                 created_at: c.created_at,
                 expires_in: c.expires_in,
+                devices: u32::try_from(c.devices).unwrap_or(u32::MAX),
             })
             .collect()
     }
