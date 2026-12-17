@@ -1,0 +1,26 @@
+[package]
+name = "nido-root-custody-spike"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+description = "Spike: a random root key wrapped by a passkey PRF secret and by a recovery phrase."
+
+# Standalone: not a member of the repository workspace.
+[workspace]
+
+[features]
+# Security-weakening stand-ins (a fixed, labelled test key in place of a
+# passkey). Off by default; release builds refuse to compile with it on.
+test-stand-ins = []
+
+[dependencies]
+bip39 = { version = "2.2", default-features = false, features = ["std"] }
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+hex = "0.4"
+hkdf = "0.12"
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "1"
+zeroize = "1.7"
