@@ -216,6 +216,37 @@ step10() { # Rehearse the demo: live script (replay), passkey and test-key unloc
   INBOX_PAUSE=0 "$SCRIPTS/demo-offline.sh"
 }
 
+step10b() { # Optional final act: Sign in with Nido (scripted run, then --serve).
+  local dir="$INBOX_ROOT/infra/signin-provider" notes="$INBOX_ROOT/examples/demo-notes"
+  [[ -d "$dir/node_modules" ]] || (cd "$dir" && npm ci --no-audit --no-fund)
+  [[ -d "$notes/node_modules" ]] || (cd "$notes" && npm ci --no-audit --no-fund)
+  # The whole act in headless Chromium with a virtual passkey: sign up, sign
+  # in to Demo Notes with a hidden alias, the welcome mail sealed and opened,
+  # revoke, refresh refused, next mail bounces.
+  local pp gp np
+  pp="$(free_port)" gp="$(free_port)" np="$(free_port)"
+  SIWN_PROVIDER_PORT="$pp" SIWN_GATEWAY_PORT="$gp" SIWN_NOTES_PORT="$np" \
+    node "$dir/e2e/run.mjs" --artifacts "$work/siwn-run"
+  expect '"ok": *true' "$(cat "$work/siwn-run/summary.json")" "Sign in with Nido: every check passed"
+  # The command the runbook gives: --serve starts the three pieces and waits.
+  pp="$(free_port)" gp="$(free_port)" np="$(free_port)"
+  SIWN_PROVIDER_PORT="$pp" SIWN_GATEWAY_PORT="$gp" SIWN_NOTES_PORT="$np" \
+    node "$dir/e2e/run.mjs" --serve --artifacts "$work/siwn-serve" >"$work/siwn-serve.log" 2>&1 &
+  INBOX_PIDS+=("$!")
+  for _ in $(seq 1 240); do
+    grep -q '^Running' "$work/siwn-serve.log" && break
+    sleep 0.5
+  done
+  cat "$work/siwn-serve.log"
+  expect '^Running' "$(cat "$work/siwn-serve.log")" "--serve reports it is running"
+  curl -fsS "http://localhost:$pp/.well-known/openid-configuration" | jq -e '.issuer' >/dev/null
+  echo "ok: provider discovery answers"
+  curl -fsS -o /dev/null "http://localhost:$pp/register"
+  echo "ok: the Nido sign-up page answers"
+  curl -fsS -o /dev/null "http://localhost:$np/"
+  echo "ok: Demo Notes answers"
+}
+
 step11() { # After the meeting: teardown back to the step 1 snapshot.
   "$SCRIPTS/cloudflare-teardown.sh" "$work/dns-before.json"
   local s
@@ -240,6 +271,7 @@ run_step 7 "Meeting inbox, first alias, its routing rule" step7
 run_step 8 "Send a test mail to the alias" step8
 run_step 9 "Confirm the sealed blob arrives and opens" step9
 run_step 10 "Rehearse the demo (live, passkey, test key, offline)" step10
+run_step 10b "Optional final act: Sign in with Nido" step10b
 run_step 11 "Teardown back to the snapshot" step11
 summary
 echo "morning rehearsal: all steps passed"
