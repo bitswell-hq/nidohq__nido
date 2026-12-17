@@ -1,0 +1,11 @@
+From: Bank Notices <notices@bank.example>
+To: alias@mail.nido.fyi
+Subject: Statement ready
+Message-ID: <fixture-03@example.com>
+Date: Thu, 17 Dec 2026 07:03:00 +0000
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+Content-Transfer-Encoding: quoted-printable
+
+Your December statement is ready. Balance: =E2=82=AC1,234.56 =
+as of today.
