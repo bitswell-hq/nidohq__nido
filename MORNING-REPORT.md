@@ -30,6 +30,7 @@ Also ready, not needed for the deploy or the demo:
 | [#155](https://github.com/bitswell-hq/nidohq__nido/pull/155) | Inbox protocol spec, draft v1, with vectors generated from the code; REPORT.md across every lane | open |
 | [#161](https://github.com/bitswell-hq/nidohq__nido/pull/161) | Name records on testnet: look a contact up by Nido name instead of a card | open |
 | [#165](https://github.com/bitswell-hq/nidohq__nido/pull/165) | Writes to a name's mailbox gated by grants on testnet; revoking one stops that contact | open |
+| [#169](https://github.com/bitswell-hq/nidohq__nido/pull/169) | The same, owned by a real Nido account: passkey-signed through Perch rules on testnet | open |
 
 Messaging work from another lane (#152 to #154, #157) and the research
 spikes (#130 to #134, #136, #138 to #141, #144 to #146, #156) are not needed
@@ -136,7 +137,7 @@ From [NAMES.md](NAMES.md), plus what tonight's work raised:
    and a 1.2 KB alias key. Make it the default now or later?
 7. **Replies from aliases:** out of scope today, and it decides SPF, DKIM
    and DMARC for the mail domain.
-8. **Contact by name** (#161, #165): publish an inbox record next to Nido
+8. **Contact by name** (#161, #165, #169): publish an inbox record next to Nido
    names? An open record lets anyone who knows the name write; a gated one
    takes mail only from contacts the owner granted, one revocable grant each.
    Which should be the default?
