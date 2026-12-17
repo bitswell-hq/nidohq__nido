@@ -1,0 +1,18 @@
+{
+  "name": "nido-inbox-gateway",
+  "private": true,
+  "type": "module",
+  "description": "Email Worker for mail.nido.fyi: seals each inbound message to its alias's key and stores only the ciphertext",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build-wasm.mjs",
+    "dev": "npm run build && wrangler dev",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "deploy": "npm run build && wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.175.0"
+  }
+}
