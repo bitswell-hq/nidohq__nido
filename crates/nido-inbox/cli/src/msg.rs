@@ -12,6 +12,10 @@
 //! nido-inbox msg timer bob 1d         # disappearing messages (off by default)
 //! nido-inbox msg receipts off         # read receipts (on by default)
 //! nido-inbox msg remove alice         # cut someone off
+//!
+//! nido-inbox --home new msg link-card --out link.txt   # a second device
+//! nido-inbox msg link @link.txt --history transfer      # on the first; or fresh
+//! nido-inbox --home new msg read                        # contacts (and history) arrive
 //! ```
 //!
 //! Messages are named by the first 8 hex digits of their id (`#1a2b3c4d`),
@@ -30,7 +34,7 @@ use nido_inbox_core::derive::messaging_state_key;
 use nido_inbox_messaging::card::ContactCard;
 use nido_inbox_messaging::chat::{format_duration, parse_duration};
 use nido_inbox_messaging::messenger::{Inbox, Relay};
-use nido_inbox_messaging::{ChatMessage, Messenger, ReceiptKind, Update};
+use nido_inbox_messaging::{ChatMessage, History, Messenger, ReceiptKind, Update};
 use nido_inbox_relay::client::HttpMailbox;
 
 use crate::home::{Home, Res};
@@ -106,6 +110,24 @@ pub enum MsgCommand {
     Remove { contact: String },
     /// Show this device's key fingerprint.
     Whoami,
+    /// On a new device: a single-use card that links it to an existing one.
+    LinkCard {
+        #[arg(long)]
+        qr: bool,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// On an existing device: link the device that made this card. It gets
+    /// your contacts and settings, and with `--history transfer` every
+    /// message too; with `fresh` its history starts empty.
+    Link {
+        /// The link card, `@file`, or `-` for stdin.
+        card: String,
+        #[arg(long, value_parser = ["transfer", "fresh"])]
+        history: String,
+    },
+    /// List your other linked devices.
+    Devices,
 }
 
 fn open(home: &Home) -> Res<Messenger> {
@@ -212,6 +234,15 @@ fn describe(u: &Update) -> String {
         } => {
             format!("{contact} turned off disappearing messages")
         }
+        Update::DeviceAdded { contact, fingerprint } => {
+            format!("{contact} connected another device: {fingerprint}")
+        }
+        Update::Linked { fingerprint, contacts, messages } => format!(
+            "linked to your device {fingerprint}: {contacts} contact(s), {messages} message(s) restored"
+        ),
+        Update::Introduced { contacts } => {
+            format!("your new device was introduced to {contacts} contact(s)")
+        }
     }
 }
 
@@ -220,7 +251,13 @@ fn show(inbox: &Inbox) {
         println!("new contact: {name}");
     }
     for m in &inbox.messages {
-        println!("{}", line(&m.contact, m));
+        // Outgoing: a copy of what another of our devices sent.
+        let who = if m.outgoing {
+            format!("me to {}", m.contact)
+        } else {
+            m.contact.clone()
+        };
+        println!("{}", line(&who, m));
     }
     for u in &inbox.updates {
         println!("{}", describe(u));
@@ -431,6 +468,47 @@ pub fn run(home: &Home, command: MsgCommand) -> Res<()> {
         MsgCommand::Remove { contact } => {
             m.remove_contact(&contact).map_err(e)?;
             println!("removed {contact}: their mailbox is deleted, nothing more arrives");
+        }
+        MsgCommand::LinkCard { qr: draw, out } => {
+            let text = m.link_card().map_err(e)?.to_text();
+            match out {
+                Some(path) => {
+                    std::fs::write(&path, &text).map_err(|e| e.to_string())?;
+                    println!("link card written to {} (single use)", path.display());
+                }
+                None => println!("{text}"),
+            }
+            if draw {
+                println!("{}", qr(&text)?);
+            }
+        }
+        MsgCommand::Link { card, history } => {
+            let card = read_card(&card)?;
+            let history = if history == "transfer" {
+                History::Transfer
+            } else {
+                History::Fresh
+            };
+            m.link_device(&card, history).map_err(e)?;
+            println!(
+                "linked {}: it restores {} once it reads its messages",
+                nido_inbox_messaging::messenger::fingerprint(&card.identity_key),
+                match history {
+                    History::Transfer => "your contacts and history",
+                    History::Fresh => "your contacts",
+                }
+            );
+        }
+        MsgCommand::Devices => {
+            let devices = m.devices();
+            println!("this device  {}", m.fingerprint());
+            for d in devices {
+                println!(
+                    "linked       {}{}",
+                    d.fingerprint,
+                    if d.cut_off { "  (unlinked)" } else { "" }
+                );
+            }
         }
         MsgCommand::Whoami => {
             println!(

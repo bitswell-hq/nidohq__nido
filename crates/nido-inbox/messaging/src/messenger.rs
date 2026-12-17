@@ -34,8 +34,9 @@ use zeroize::Zeroizing;
 use crate::card::ContactCard;
 use crate::chat::{ChatMessage, ReceiptKind, Update, CHANGE_WINDOW_SECS, MAX_REACTION_CHARS};
 use crate::crypto::{fill, BoxKey, SessionCrypto};
+use crate::link::{self, Archive, ArchiveContact, ArchiveGrant, History};
 use crate::olm::OlmCrypto;
-use crate::payload::{Body, Envelope, Grant, Payload, SCHEMA_VERSION};
+use crate::payload::{Body, DeviceCard, Envelope, Grant, Payload, SCHEMA_VERSION};
 use crate::store::SealedFile;
 use crate::{Error, Result};
 
@@ -88,25 +89,94 @@ struct PendingCard {
     #[serde(with = "token_hex")]
     reply_read: Token,
     created_at: u64,
+    #[serde(default)]
+    purpose: CardFor,
+}
+
+/// What answering a card makes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum CardFor {
+    /// A new contact: a card shown to someone.
+    #[default]
+    NewContact,
+    /// Another device of ours: a link card.
+    Link,
+    /// A further device for this contact: a card our other device passes on.
+    Contact(String),
+}
+
+/// One device at the other end of a session: one of a contact's devices,
+/// or another of ours.
+#[derive(Clone, Serialize, Deserialize)]
+struct Device {
+    /// Local handle for the session; never leaves this device.
+    handle: String,
+    identity_key: String,
+    /// The mailbox it writes to and we read.
+    inbound: BoxEnd,
+    read_up_to: u64,
+    /// The mailbox we write to and it reads.
+    outbound: BoxEnd,
+    created_at: u64,
+    /// Its mailbox is gone: it removed us.
+    cut_off: bool,
+}
+
+impl Device {
+    fn fingerprint(&self) -> String {
+        fingerprint(&hex::decode(&self.identity_key).unwrap_or_default())
+    }
+}
+
+/// Where a device reached through a card belongs.
+enum Attach {
+    NewContact(String),
+    Contact(usize),
+    Link,
+}
+
+/// A device's place in the state.
+#[derive(Clone, Copy)]
+enum At {
+    Contact(usize, usize),
+    Link(usize),
 }
 
 #[derive(Serialize, Deserialize)]
 struct Contact {
-    /// Local handle for the session; never leaves the device.
-    handle: String,
     name: String,
-    identity_key: String,
-    /// The mailbox they write to and we read.
-    inbound: BoxEnd,
-    read_up_to: u64,
-    /// The mailbox we write to and they read.
-    outbound: BoxEnd,
+    /// Their devices; empty on a newly linked device until they connect.
+    devices: Vec<Device>,
     created_at: u64,
-    /// Their mailbox is gone: they removed us.
-    cut_off: bool,
     /// The conversation's disappearing timer, in seconds; off when absent.
     #[serde(default)]
     expires_in: Option<u64>,
+}
+
+impl Contact {
+    fn new(name: String, devices: Vec<Device>) -> Self {
+        Self {
+            name,
+            devices,
+            created_at: now(),
+            expires_in: None,
+        }
+    }
+
+    /// Every device of theirs removed us.
+    fn cut_off(&self) -> bool {
+        !self.devices.is_empty() && self.devices.iter().all(|d| d.cut_off)
+    }
+}
+
+/// Another device of ours.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceInfo {
+    pub fingerprint: String,
+    pub created_at: u64,
+    /// It unlinked itself: copies no longer reach it.
+    pub cut_off: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +189,8 @@ pub struct ContactInfo {
     pub created_at: u64,
     /// The conversation's disappearing timer, in seconds.
     pub expires_in: Option<u64>,
+    /// How many of their devices this device talks to.
+    pub devices: usize,
 }
 
 /// A message that went out.
@@ -160,6 +232,9 @@ struct State {
     /// Read receipts are on unless this is set (the default is on).
     #[serde(default)]
     no_read_receipts: bool,
+    /// Our other devices.
+    #[serde(default)]
+    links: Vec<Device>,
 }
 
 #[derive(Serialize)]
@@ -305,6 +380,16 @@ impl<C: SessionCrypto> Messenger<C> {
 
     /// A new single-use card. Registers its intro mailbox on the relay.
     pub fn create_card(&mut self) -> Result<ContactCard> {
+        self.make_card(CardFor::NewContact)
+    }
+
+    /// A single-use card for linking this (new) device to another of ours,
+    /// which imports it with [`link_device`](Self::link_device).
+    pub fn link_card(&mut self) -> Result<ContactCard> {
+        self.make_card(CardFor::Link)
+    }
+
+    fn make_card(&mut self, purpose: CardFor) -> Result<ContactCard> {
         let mut rng = os_rng()?;
         let one_time_key = self.crypto.new_one_time_key();
         let intro = MailboxId::generate(&mut rng);
@@ -322,6 +407,7 @@ impl<C: SessionCrypto> Messenger<C> {
             },
             reply_read,
             created_at: now(),
+            purpose,
         });
         self.save()?;
         Ok(ContactCard {
@@ -347,6 +433,89 @@ impl<C: SessionCrypto> Messenger<C> {
         if self.index(&name).is_ok() {
             return Err(Error::DuplicateContact(name));
         }
+        let my_name = self.state.name.clone();
+        self.connect(card, Attach::NewContact(name), |to_you, from_you| {
+            Payload::Hello {
+                name: my_name,
+                to_you,
+                from_you,
+                sent_at: now(),
+            }
+        })
+    }
+
+    /// Link another device of ours from its link card. It gets our
+    /// contacts and settings, and our history too with
+    /// [`History::Transfer`]; then it connects to each contact through us.
+    /// See [`crate::link`].
+    pub fn link_device(&mut self, card: &ContactCard, history: History) -> Result<()> {
+        let key = hex::encode(&card.identity_key);
+        if self.state.links.iter().any(|d| d.identity_key == key) {
+            return Err(Error::BadCard("that device is already linked"));
+        }
+        let archive = Archive {
+            v: 1,
+            name: self.state.name.clone(),
+            no_read_receipts: self.state.no_read_receipts,
+            contacts: self
+                .state
+                .contacts
+                .iter()
+                .map(|c| ArchiveContact {
+                    name: c.name.clone(),
+                    created_at: c.created_at,
+                    expires_in: c.expires_in,
+                })
+                .collect(),
+            history: match history {
+                History::Transfer => self.history(None),
+                History::Fresh => Vec::new(),
+            },
+        };
+        let grant = link::upload(&*self.relay, &archive)?;
+        let my_name = self.state.name.clone();
+        let sent = grant.clone();
+        let result = self.connect(card, Attach::Link, |to_you, from_you| Payload::Link {
+            name: my_name,
+            to_you,
+            from_you,
+            sent_at: now(),
+            archive: sent,
+        });
+        if result.is_err() {
+            if let (Ok(m), Ok(r)) = (
+                MailboxId::from_hex(&grant.mailbox),
+                Token::from_hex(&grant.read),
+            ) {
+                let _ = self.relay.delete(&m, &r);
+            }
+        }
+        result
+    }
+
+    /// Our other linked devices.
+    pub fn devices(&self) -> Vec<DeviceInfo> {
+        self.state
+            .links
+            .iter()
+            .map(|d| DeviceInfo {
+                fingerprint: d.fingerprint(),
+                created_at: d.created_at,
+                cut_off: d.cut_off,
+            })
+            .collect()
+    }
+
+    /// Open a session to the card's device, register the pair's two
+    /// mailboxes, attach the device, and send `hello` (made from the two
+    /// grants) to the card's intro mailbox. Undone if the hello cannot be
+    /// delivered.
+    fn connect(
+        &mut self,
+        card: &ContactCard,
+        attach: Attach,
+        hello: impl FnOnce(Grant, Grant) -> Payload,
+    ) -> Result<()> {
         if card.identity_key == self.crypto.identity_key() {
             return Err(Error::BadCard("this is one of your own cards"));
         }
@@ -373,47 +542,52 @@ impl<C: SessionCrypto> Messenger<C> {
         let handle = self.next_handle();
         self.crypto
             .open_outbound(&handle, &card.identity_key, &card.one_time_key)?;
-        let hello = Zeroizing::new(
-            serde_json::to_vec(&Payload::Hello {
-                name: self.state.name.clone(),
-                to_you: Grant {
-                    mailbox: outbound.mailbox.to_hex(),
-                    write: None,
-                    key: outbound.key.clone(),
-                },
-                from_you: Grant {
-                    mailbox: inbound.mailbox.to_hex(),
-                    write: Some(their_write.to_hex()),
-                    key: inbound.key.clone(),
-                },
-                sent_at: now(),
-            })
-            .expect("serialisable"),
-        );
-        let message = self.crypto.encrypt(&handle, &hello)?;
+        let to_you = Grant {
+            mailbox: outbound.mailbox.to_hex(),
+            write: None,
+            key: outbound.key.clone(),
+        };
+        let from_you = Grant {
+            mailbox: inbound.mailbox.to_hex(),
+            write: Some(their_write.to_hex()),
+            key: inbound.key.clone(),
+        };
+        let plaintext =
+            Zeroizing::new(serde_json::to_vec(&hello(to_you, from_you)).expect("serialisable"));
+        let message = self.crypto.encrypt(&handle, &plaintext)?;
         let blob = self
             .crypto
             .seal_for_box(&card.intro_key, &card.intro_mailbox, &message)?;
         let (in_mailbox, in_read) = (inbound.mailbox, inbound.token.clone());
-        self.state.contacts.push(Contact {
+        let device = Device {
             handle: handle.clone(),
-            name,
             identity_key: hex::encode(&card.identity_key),
             inbound,
             read_up_to: 0,
             outbound,
             created_at: now(),
             cut_off: false,
-            expires_in: None,
-        });
+        };
+        match &attach {
+            Attach::NewContact(name) => self
+                .state
+                .contacts
+                .push(Contact::new(name.clone(), vec![device])),
+            Attach::Contact(i) => self.state.contacts[*i].devices.push(device),
+            Attach::Link => self.state.links.push(device),
+        }
         self.save()?;
         if let Err(e) = self
             .relay
             .put(&card.intro_mailbox, &card.intro_write, &blob)
         {
-            // The card's maker never heard from us: undo the contact.
+            // The card's maker never heard from us: undo.
             self.crypto.forget(&handle);
-            self.state.contacts.pop();
+            match attach {
+                Attach::NewContact(_) => drop(self.state.contacts.pop()),
+                Attach::Contact(i) => drop(self.state.contacts[i].devices.pop()),
+                Attach::Link => drop(self.state.links.pop()),
+            }
             let _ = self.relay.delete(&in_mailbox, &in_read);
             self.save()?;
             return Err(not_found_as(e, Error::CardUsed));
@@ -548,7 +722,7 @@ impl<C: SessionCrypto> Messenger<C> {
         }
         self.save()?;
         let n = ids.len();
-        if !self.state.no_read_receipts && !self.state.contacts[i].cut_off {
+        if !self.state.no_read_receipts && !self.state.contacts[i].cut_off() {
             let receipt = Body::Receipt {
                 receipt: ReceiptKind::Read,
                 ids,
@@ -622,11 +796,16 @@ impl<C: SessionCrypto> Messenger<C> {
         Ok(t)
     }
 
-    /// Encrypt one envelope to contact `i` and put it in their mailbox,
-    /// recording `record` (a message or notice) in the history first.
+    /// Encrypt one envelope to each of contact `i`'s devices and put it in
+    /// their mailboxes, recording `record` (a message or notice) in the
+    /// history first. Our other devices get a copy of anything that changes
+    /// the conversation.
     fn send_body(&mut self, i: usize, body: Body, record: Option<ChatMessage>) -> Result<Sent> {
         let contact_name = self.state.contacts[i].name.clone();
-        if self.state.contacts[i].cut_off {
+        if self.state.contacts[i].devices.is_empty() {
+            return Err(Error::NotConnected(contact_name));
+        }
+        if self.state.contacts[i].cut_off() {
             return Err(Error::CutOff(contact_name));
         }
         let id = new_id()?;
@@ -635,6 +814,18 @@ impl<C: SessionCrypto> Messenger<C> {
             Body::Text { .. } => self.state.contacts[i].expires_in,
             _ => None,
         };
+        let copy = matches!(
+            body,
+            Body::Text { .. }
+                | Body::Reaction { .. }
+                | Body::Edit { .. }
+                | Body::Delete { .. }
+                | Body::Timer { .. }
+                | Body::Receipt {
+                    receipt: ReceiptKind::Read,
+                    ..
+                }
+        );
         let envelope = Envelope {
             v: SCHEMA_VERSION,
             id: id.clone(),
@@ -642,12 +833,28 @@ impl<C: SessionCrypto> Messenger<C> {
             expires_in,
             body,
         };
-        let plaintext =
-            Zeroizing::new(serde_json::to_vec(&Payload::Msg(envelope)).expect("serialisable"));
-        let handle = self.state.contacts[i].handle.clone();
-        let message = self.crypto.encrypt(&handle, &plaintext)?;
-        let out = self.state.contacts[i].outbound.clone();
-        let blob = self.crypto.seal_for_box(&out.key, &out.mailbox, &message)?;
+        let plaintext = Zeroizing::new(
+            serde_json::to_vec(&Payload::Msg(envelope.clone())).expect("serialisable"),
+        );
+        let mut to_contact = Vec::new();
+        for (d, dev) in self.state.contacts[i].devices.iter().enumerate() {
+            if dev.cut_off {
+                continue;
+            }
+            let message = self.crypto.encrypt(&dev.handle, &plaintext)?;
+            let blob =
+                self.crypto
+                    .seal_for_box(&dev.outbound.key, &dev.outbound.mailbox, &message)?;
+            to_contact.push((d, blob));
+        }
+        let to_links = if copy {
+            self.seal_for_links(&Payload::Sent {
+                contact: contact_name.clone(),
+                envelope,
+            })?
+        } else {
+            Vec::new()
+        };
         let entry = record.map(|mut m| {
             m.id = id.clone();
             m.sent_at = sent_at;
@@ -658,23 +865,81 @@ impl<C: SessionCrypto> Messenger<C> {
             self.state.history.push(m);
             self.state.history.len() - 1
         });
-        // Saved before the PUT: the ratchet has moved and must not move back.
+        // Saved before the PUTs: the ratchets have moved and must not move back.
         self.save()?;
-        match self.relay.put(&out.mailbox, &out.token, &blob) {
-            Ok(seq) => {
+        let mut first = None;
+        let mut failed = None;
+        for (d, blob) in to_contact {
+            let dev = &self.state.contacts[i].devices[d];
+            match self
+                .relay
+                .put(&dev.outbound.mailbox, &dev.outbound.token, &blob)
+            {
+                Ok(seq) => {
+                    first.get_or_insert(seq);
+                }
+                Err(nido_inbox_core::Error::NotFound) => {
+                    self.state.contacts[i].devices[d].cut_off = true
+                }
+                Err(e) => failed = Some(e),
+            }
+        }
+        self.put_to_links(to_links);
+        match first {
+            Some(seq) => {
                 if let Some(entry) = entry {
                     self.state.history[entry].delivered = true;
-                    self.save()?;
                 }
+                self.save()?;
                 Ok(Sent { id, seq })
             }
-            Err(nido_inbox_core::Error::NotFound) => {
-                self.state.contacts[i].cut_off = true;
+            None => {
                 self.save()?;
-                Err(Error::CutOff(contact_name))
+                match failed {
+                    Some(e) if !self.state.contacts[i].cut_off() => Err(e.into()),
+                    _ => Err(Error::CutOff(contact_name)),
+                }
             }
-            Err(e) => Err(e.into()),
         }
+    }
+
+    /// Seal `payload` for each of our other devices (moving their ratchets:
+    /// save before putting).
+    fn seal_for_links(&mut self, payload: &Payload) -> Result<Vec<(usize, Vec<u8>)>> {
+        let plaintext = Zeroizing::new(serde_json::to_vec(payload).expect("serialisable"));
+        let mut out = Vec::new();
+        for (l, dev) in self.state.links.iter().enumerate() {
+            if dev.cut_off {
+                continue;
+            }
+            let message = self.crypto.encrypt(&dev.handle, &plaintext)?;
+            let blob =
+                self.crypto
+                    .seal_for_box(&dev.outbound.key, &dev.outbound.mailbox, &message)?;
+            out.push((l, blob));
+        }
+        Ok(out)
+    }
+
+    /// Put sealed copies to our other devices. Best effort: one that is
+    /// offline finds them later; one whose mailbox is gone unlinked itself.
+    fn put_to_links(&mut self, blobs: Vec<(usize, Vec<u8>)>) {
+        for (l, blob) in blobs {
+            let dev = &self.state.links[l];
+            if let Err(nido_inbox_core::Error::NotFound) =
+                self.relay
+                    .put(&dev.outbound.mailbox, &dev.outbound.token, &blob)
+            {
+                self.state.links[l].cut_off = true;
+            }
+        }
+    }
+
+    fn send_to_links(&mut self, payload: &Payload) -> Result<()> {
+        let blobs = self.seal_for_links(payload)?;
+        self.save()?;
+        self.put_to_links(blobs);
+        self.save()
     }
 
     /// Fetch, open and acknowledge everything waiting: answers to our cards
@@ -683,6 +948,9 @@ impl<C: SessionCrypto> Messenger<C> {
         self.purge_expired_at(now())?;
         let mut inbox = Inbox::default();
         self.poll_cards(&mut inbox)?;
+        for l in 0..self.state.links.len() {
+            self.poll_link(l, &mut inbox)?;
+        }
         for i in 0..self.state.contacts.len() {
             self.poll_contact(i, &mut inbox)?;
         }
@@ -708,22 +976,24 @@ impl<C: SessionCrypto> Messenger<C> {
             };
             let mut answered = None;
             for m in &messages {
-                match self.accept_hello(i, &m.blob) {
-                    Ok(name) => {
-                        answered = Some(name);
+                match self.accept_hello(i, &m.blob, inbox) {
+                    Ok(archive) => {
+                        answered = Some(archive);
                         break;
                     }
                     Err(_) => inbox.skipped += 1,
                 }
             }
             match answered {
-                Some(name) => {
+                Some(archive) => {
                     let card = self.state.pending.remove(i);
                     self.save()?;
                     // Single use: the intro mailbox goes as soon as the
                     // contact is saved.
                     let _ = self.relay.delete(&card.intro.mailbox, &card.intro.token);
-                    inbox.new_contacts.push(name);
+                    if let Some(grant) = archive {
+                        self.restore(&grant, inbox)?;
+                    }
                 }
                 None => {
                     // Nothing usable: acknowledge the junk so it is not
@@ -741,33 +1011,53 @@ impl<C: SessionCrypto> Messenger<C> {
         Ok(())
     }
 
-    fn accept_hello(&mut self, card: usize, blob: &[u8]) -> Result<String> {
+    /// Open the first message to card `card` and attach the device it comes
+    /// from, as the card's purpose says. A link hello's archive is returned
+    /// for the caller to restore once the card is gone.
+    fn accept_hello(
+        &mut self,
+        card: usize,
+        blob: &[u8],
+        inbox: &mut Inbox,
+    ) -> Result<Option<ArchiveGrant>> {
         let pending = &self.state.pending[card];
         let message =
             self.crypto
                 .open_from_box(&pending.intro.key, &pending.intro.mailbox, blob)?;
         let handle = self.next_handle();
         let inbound = self.crypto.accept_inbound(&handle, &message)?;
-        let contact = (|| {
+        let parsed = (|| {
             let payload: Payload = serde_json::from_slice(&inbound.plaintext)
                 .map_err(|_| Error::Session("hello is not JSON".into()))?;
-            let Payload::Hello {
-                name,
-                to_you,
-                from_you,
-                ..
-            } = payload
-            else {
-                return Err(Error::Session("first message is not a hello".into()));
+            let pending = &self.state.pending[card];
+            let (name, to_you, from_you, archive) = match (payload, &pending.purpose) {
+                (
+                    Payload::Hello {
+                        name,
+                        to_you,
+                        from_you,
+                        ..
+                    },
+                    CardFor::NewContact | CardFor::Contact(_),
+                ) => (name, to_you, from_you, None),
+                (
+                    Payload::Link {
+                        name,
+                        to_you,
+                        from_you,
+                        archive,
+                        ..
+                    },
+                    CardFor::Link,
+                ) => (name, to_you, from_you, Some(archive)),
+                _ => return Err(Error::Session("not the hello this card expects".into())),
             };
             let write = from_you
                 .write
                 .as_deref()
                 .ok_or(Error::Session("hello has no write token".into()))?;
-            let pending = &self.state.pending[card];
-            Ok(Contact {
+            let device = Device {
                 handle: handle.clone(),
-                name: self.unique_name(name.as_deref().unwrap_or("contact")),
                 identity_key: hex::encode(&inbound.identity_key),
                 inbound: BoxEnd {
                     mailbox: MailboxId::from_hex(&to_you.mailbox)?,
@@ -782,79 +1072,194 @@ impl<C: SessionCrypto> Messenger<C> {
                 },
                 created_at: now(),
                 cut_off: false,
-                expires_in: None,
-            })
+            };
+            Ok((pending.purpose.clone(), name, device, archive))
         })();
-        match contact {
-            Ok(c) => {
-                let name = c.name.clone();
-                self.state.contacts.push(c);
-                Ok(name)
-            }
+        let (purpose, name, device, archive) = match parsed {
+            Ok(p) => p,
             Err(e) => {
                 self.crypto.forget(&handle);
-                Err(e)
+                return Err(e);
+            }
+        };
+        match purpose {
+            CardFor::NewContact => {
+                let name = self.unique_name(name.as_deref().unwrap_or("contact"));
+                self.state
+                    .contacts
+                    .push(Contact::new(name.clone(), vec![device]));
+                inbox.new_contacts.push(name);
+            }
+            CardFor::Contact(contact) => {
+                let i = self.contact_or_new(&contact);
+                let fingerprint = device.fingerprint();
+                self.state.contacts[i].devices.push(device);
+                inbox.updates.push(Update::DeviceAdded {
+                    contact: self.state.contacts[i].name.clone(),
+                    fingerprint,
+                });
+            }
+            CardFor::Link => {
+                self.state.links.push(device);
+                if self.state.name.is_none() {
+                    self.state.name = name;
+                }
+            }
+        }
+        Ok(archive)
+    }
+
+    /// The contact named `name`, made (with no devices yet) if missing.
+    fn contact_or_new(&mut self, name: &str) -> usize {
+        match self.index(name) {
+            Ok(i) => i,
+            Err(_) => {
+                let name = clean_name(name).unwrap_or_else(|_| "contact".into());
+                self.state.contacts.push(Contact::new(name, Vec::new()));
+                self.state.contacts.len() - 1
             }
         }
     }
 
-    fn poll_contact(&mut self, i: usize, inbox: &mut Inbox) -> Result<()> {
-        let c = &self.state.contacts[i];
+    /// On a newly linked device: restore the archive, then send the device
+    /// that linked us a single-use card for each contact to pass on.
+    fn restore(&mut self, grant: &ArchiveGrant, inbox: &mut Inbox) -> Result<()> {
+        let archive = link::download(&*self.relay, grant)?;
+        self.state.no_read_receipts = archive.no_read_receipts;
+        if self.state.name.is_none() {
+            self.state.name = archive.name;
+        }
+        let contacts = archive.contacts.len();
+        for c in archive.contacts {
+            let i = self.contact_or_new(&c.name);
+            self.state.contacts[i].created_at = c.created_at;
+            self.state.contacts[i].expires_in = c.expires_in;
+        }
+        let messages = archive.history.len();
+        let mut history = archive.history;
+        history.append(&mut self.state.history);
+        self.state.history = history;
+        self.save()?;
+        inbox.updates.push(Update::Linked {
+            fingerprint: self
+                .state
+                .links
+                .last()
+                .map(Device::fingerprint)
+                .unwrap_or_default(),
+            contacts,
+            messages,
+        });
+        let names: Vec<String> = self.state.contacts.iter().map(|c| c.name.clone()).collect();
+        let mut cards = Vec::new();
+        for contact in names {
+            let card = self.make_card(CardFor::Contact(contact.clone()))?;
+            cards.push(DeviceCard {
+                contact,
+                card: card.to_text(),
+            });
+        }
+        if !cards.is_empty() {
+            self.send_to_links(&Payload::DeviceCards { cards })?;
+        }
+        Ok(())
+    }
+
+    fn device(&self, at: At) -> &Device {
+        match at {
+            At::Contact(i, d) => &self.state.contacts[i].devices[d],
+            At::Link(l) => &self.state.links[l],
+        }
+    }
+
+    fn device_mut(&mut self, at: At) -> &mut Device {
+        match at {
+            At::Contact(i, d) => &mut self.state.contacts[i].devices[d],
+            At::Link(l) => &mut self.state.links[l],
+        }
+    }
+
+    /// Fetch and open what one device sent since last time: each blob's
+    /// sequence number and payload (none if it did not open).
+    fn fetch_from(&mut self, at: At) -> Result<Vec<(u64, Option<Payload>)>> {
+        let dev = self.device(at);
         let messages =
             match self
                 .relay
-                .fetch_since(&c.inbound.mailbox, &c.inbound.token, c.read_up_to)
+                .fetch_since(&dev.inbound.mailbox, &dev.inbound.token, dev.read_up_to)
             {
                 Ok(m) => m,
-                // Our own mailbox is gone (expired with the relay's retention):
-                // nothing to read.
-                Err(nido_inbox_core::Error::NotFound) => return Ok(()),
+                // Our own mailbox is gone (expired with the relay's
+                // retention): nothing to read.
+                Err(nido_inbox_core::Error::NotFound) => return Ok(Vec::new()),
                 Err(e) => return Err(e.into()),
             };
-        let Some(last) = messages.last().map(|m| m.seq) else {
-            return Ok(());
-        };
-        let handle = c.handle.clone();
-        let inbound = c.inbound.clone();
-        let mut received = Vec::new();
+        let handle = dev.handle.clone();
+        let inbound = dev.inbound.clone();
+        let mut out = Vec::new();
         for m in &messages {
             let opened = self
                 .crypto
                 .open_from_box(&inbound.key, &inbound.mailbox, &m.blob)
                 .and_then(|bytes| self.crypto.decrypt(&handle, &bytes))
+                .ok()
                 .and_then(|plain| {
                     let plain = Zeroizing::new(plain);
-                    serde_json::from_slice::<Payload>(&plain)
-                        .map_err(|_| Error::Session("message is not JSON".into()))
+                    serde_json::from_slice::<Payload>(&plain).ok()
                 });
-            match opened {
-                // Schema version 1: no id of its own, so one from the relay's
-                // sequence number.
-                Ok(Payload::Text { text, sent_at }) => {
-                    let env = Envelope {
-                        v: 1,
-                        id: format!("{:032x}", m.seq),
-                        sent_at,
-                        expires_in: None,
-                        body: Body::Text {
-                            text,
-                            reply_to: None,
-                        },
-                    };
-                    self.apply(i, env, inbox, &mut received);
-                }
-                Ok(Payload::Msg(env)) => self.apply(i, env, inbox, &mut received),
-                _ => inbox.skipped += 1,
-            }
+            out.push((m.seq, opened));
         }
-        self.state.contacts[i].read_up_to = last;
-        // Saved before the ACK: once the relay deletes them, this file is the
-        // only copy.
+        Ok(out)
+    }
+
+    /// Everything from this device up to `last` is handled: save, then
+    /// acknowledge (once the relay deletes them, this file is the only copy).
+    fn done_with(&mut self, at: At, last: u64) -> Result<()> {
+        self.device_mut(at).read_up_to = last;
         self.save()?;
-        let _ = self.relay.ack(&inbound.mailbox, &inbound.token, last);
+        let dev = self.device(at);
+        let _ = self
+            .relay
+            .ack(&dev.inbound.mailbox, &dev.inbound.token, last);
+        Ok(())
+    }
+
+    fn poll_contact(&mut self, i: usize, inbox: &mut Inbox) -> Result<()> {
+        let mut received = Vec::new();
+        let mut d = 0;
+        // A device-added message can add a device while we go.
+        while d < self.state.contacts[i].devices.len() {
+            let at = At::Contact(i, d);
+            let opened = self.fetch_from(at)?;
+            if let Some(last) = opened.last().map(|(seq, _)| *seq) {
+                for (seq, payload) in opened {
+                    match payload {
+                        // Schema version 1: no id of its own, so one from
+                        // the relay's sequence number.
+                        Some(Payload::Text { text, sent_at }) => {
+                            let env = Envelope {
+                                v: 1,
+                                id: format!("{seq:032x}"),
+                                sent_at,
+                                expires_in: None,
+                                body: Body::Text {
+                                    text,
+                                    reply_to: None,
+                                },
+                            };
+                            self.apply(i, env, inbox, &mut received);
+                        }
+                        Some(Payload::Msg(env)) => self.apply(i, env, inbox, &mut received),
+                        _ => inbox.skipped += 1,
+                    }
+                }
+                self.done_with(at, last)?;
+            }
+            d += 1;
+        }
         // Delivery receipts are always sent; a failure to send one loses
         // nothing but the tick.
-        if !received.is_empty() && !self.state.contacts[i].cut_off {
+        if !received.is_empty() && !self.state.contacts[i].cut_off() {
             let receipt = Body::Receipt {
                 receipt: ReceiptKind::Delivered,
                 ids: received,
@@ -862,6 +1267,128 @@ impl<C: SessionCrypto> Messenger<C> {
             let _ = self.send_body(i, receipt, None);
         }
         Ok(())
+    }
+
+    /// What another of our devices sent us: copies of what it sent
+    /// contacts, and (after linking) cards to pass on.
+    fn poll_link(&mut self, l: usize, inbox: &mut Inbox) -> Result<()> {
+        let at = At::Link(l);
+        let opened = self.fetch_from(at)?;
+        let Some(last) = opened.last().map(|(seq, _)| *seq) else {
+            return Ok(());
+        };
+        for (_, payload) in opened {
+            match payload {
+                Some(Payload::Sent { contact, envelope }) => {
+                    self.apply_own(&contact, envelope, inbox)
+                }
+                Some(Payload::DeviceCards { cards }) => {
+                    let mut introduced = 0;
+                    for DeviceCard { contact, card } in cards {
+                        let Ok(i) = self.index(&contact) else {
+                            continue;
+                        };
+                        if ContactCard::parse(&card).is_ok()
+                            && self.send_body(i, Body::DeviceAdded { card }, None).is_ok()
+                        {
+                            introduced += 1;
+                        }
+                    }
+                    inbox.updates.push(Update::Introduced {
+                        contacts: introduced,
+                    });
+                }
+                _ => inbox.skipped += 1,
+            }
+        }
+        self.done_with(at, last)
+    }
+
+    /// Apply a copy of what another of our devices sent `contact`.
+    fn apply_own(&mut self, contact: &str, env: Envelope, inbox: &mut Inbox) {
+        let i = self.contact_or_new(contact);
+        let name = self.state.contacts[i].name.clone();
+        let ours = |m: &ChatMessage, id: &str| m.contact == name && m.outgoing && m.id == id;
+        match env.body {
+            Body::Text { text, reply_to } => {
+                if self
+                    .state
+                    .history
+                    .iter()
+                    .any(|m| m.contact == name && m.id == env.id)
+                {
+                    return;
+                }
+                let mut msg = ChatMessage {
+                    contact: name.clone(),
+                    id: env.id,
+                    outgoing: true,
+                    text,
+                    sent_at: env.sent_at,
+                    delivered: true,
+                    reply_to,
+                    expires_in: env.expires_in,
+                    ..Default::default()
+                };
+                msg.start_timer(env.sent_at);
+                self.state.history.push(msg.clone());
+                inbox.messages.push(msg);
+            }
+            Body::Reaction {
+                target,
+                emoji,
+                remove,
+            } => {
+                if let Some(m) = self
+                    .state
+                    .history
+                    .iter_mut()
+                    .find(|m| m.contact == name && m.is_live() && m.id == target)
+                {
+                    m.set_reaction(true, (!remove).then_some(emoji.as_str()));
+                }
+            }
+            Body::Edit { target, text } => {
+                if let Some(m) = self.state.history.iter_mut().find(|m| ours(m, &target)) {
+                    if !m.deleted {
+                        m.text = text;
+                        m.edited = true;
+                    }
+                }
+            }
+            Body::Delete { target } => {
+                if let Some(m) = self.state.history.iter_mut().find(|m| ours(m, &target)) {
+                    m.delete();
+                }
+            }
+            Body::Timer { expires_in } => {
+                let expires_in = expires_in.filter(|s| *s > 0);
+                self.state.contacts[i].expires_in = expires_in;
+                self.state.history.push(ChatMessage {
+                    contact: name.clone(),
+                    id: env.id,
+                    outgoing: true,
+                    text: timer_notice("You", expires_in),
+                    sent_at: env.sent_at,
+                    delivered: true,
+                    notice: true,
+                    ..Default::default()
+                });
+            }
+            Body::Receipt {
+                receipt: ReceiptKind::Read,
+                ids,
+            } => {
+                let at = now();
+                for m in self.state.history.iter_mut() {
+                    if m.contact == name && !m.outgoing && ids.contains(&m.id) {
+                        m.read = true;
+                        m.start_timer(at);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Apply one envelope from contact `i`. A change that names a message we
@@ -984,21 +1511,53 @@ impl<C: SessionCrypto> Messenger<C> {
                     expires_in,
                 });
             }
+            Body::DeviceAdded { card } => {
+                let Ok(card) = ContactCard::parse(&card) else {
+                    inbox.skipped += 1;
+                    return;
+                };
+                let key = hex::encode(&card.identity_key);
+                if self.state.contacts[i]
+                    .devices
+                    .iter()
+                    .any(|d| d.identity_key == key)
+                {
+                    return;
+                }
+                let my_name = self.state.name.clone();
+                let hello = |to_you, from_you| Payload::Hello {
+                    name: my_name,
+                    to_you,
+                    from_you,
+                    sent_at: now(),
+                };
+                match self.connect(&card, Attach::Contact(i), hello) {
+                    Ok(()) => inbox.updates.push(Update::DeviceAdded {
+                        contact,
+                        fingerprint: fingerprint(&card.identity_key),
+                    }),
+                    Err(_) => inbox.skipped += 1,
+                }
+            }
             Body::Unknown => inbox.unsupported += 1,
         }
     }
 
-    /// Cut a contact off: delete the mailbox they write to, then forget the
-    /// session. Their next message has nowhere to land. History stays.
+    /// Cut a contact off: delete the mailboxes their devices write to, then
+    /// forget the sessions. Their next message has nowhere to land. History
+    /// stays.
     pub fn remove_contact(&mut self, name: &str) -> Result<()> {
         let i = self.index(name)?;
-        let c = &self.state.contacts[i];
-        match self.relay.delete(&c.inbound.mailbox, &c.inbound.token) {
-            Ok(_) | Err(nido_inbox_core::Error::NotFound) => {}
-            Err(e) => return Err(e.into()),
+        for d in &self.state.contacts[i].devices {
+            match self.relay.delete(&d.inbound.mailbox, &d.inbound.token) {
+                Ok(_) | Err(nido_inbox_core::Error::NotFound) => {}
+                Err(e) => return Err(e.into()),
+            }
         }
         let c = self.state.contacts.remove(i);
-        self.crypto.forget(&c.handle);
+        for d in &c.devices {
+            self.crypto.forget(&d.handle);
+        }
         self.save()
     }
 
@@ -1008,10 +1567,15 @@ impl<C: SessionCrypto> Messenger<C> {
             .iter()
             .map(|c| ContactInfo {
                 name: c.name.clone(),
-                fingerprint: fingerprint(&hex::decode(&c.identity_key).unwrap_or_default()),
-                cut_off: c.cut_off,
+                fingerprint: c
+                    .devices
+                    .first()
+                    .map(Device::fingerprint)
+                    .unwrap_or_default(),
+                cut_off: c.cut_off(),
                 created_at: c.created_at,
                 expires_in: c.expires_in,
+                devices: c.devices.len(),
             })
             .collect()
     }

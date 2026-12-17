@@ -23,6 +23,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::BoxKey;
+use crate::link::ArchiveGrant;
 
 /// The message schema version this crate writes.
 pub const SCHEMA_VERSION: u32 = 2;
@@ -57,6 +58,27 @@ pub(crate) enum Payload {
     Text { text: String, sent_at: u64 },
     /// Schema version 2 and later.
     Msg(Envelope),
+    /// The first message from an existing device to a newly linked one of
+    /// the same person: the pair's mailboxes and the archive.
+    Link {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        to_you: Grant,
+        from_you: Grant,
+        sent_at: u64,
+        archive: ArchiveGrant,
+    },
+    /// To our other devices: a copy of what this device sent a contact.
+    Sent { contact: String, envelope: Envelope },
+    /// From a newly linked device to the one that linked it: a single-use
+    /// card for each contact, to pass on.
+    DeviceCards { cards: Vec<DeviceCard> },
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct DeviceCard {
+    pub contact: String,
+    pub card: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,6 +129,9 @@ pub(crate) enum Body {
         #[serde(default)]
         expires_in: Option<u64>,
     },
+    /// The sender linked another device: its single-use card, so the
+    /// receiver connects to it too.
+    DeviceAdded { card: String },
     /// A kind this version does not know.
     #[serde(other)]
     Unknown,

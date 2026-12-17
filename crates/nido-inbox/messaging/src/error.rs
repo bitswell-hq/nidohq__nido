@@ -25,6 +25,8 @@ pub enum Error {
     UnknownMessage(String),
     /// A reply, reaction, edit or delete the conversation does not allow.
     NotAllowed(String),
+    /// On a newly linked device: the contact has not connected to it yet.
+    NotConnected(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -57,6 +59,10 @@ impl fmt::Display for Error {
                 write!(f, "no single message in this conversation has the id {id}")
             }
             Error::NotAllowed(why) => write!(f, "{why}"),
+            Error::NotConnected(n) => write!(
+                f,
+                "{n} has not connected to this device yet: they will once they next read their messages"
+            ),
         }
     }
 }

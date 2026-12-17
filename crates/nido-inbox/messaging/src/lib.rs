@@ -21,6 +21,7 @@ pub mod card;
 pub mod chat;
 pub mod crypto;
 mod error;
+pub mod link;
 pub mod messenger;
 pub mod olm;
 mod payload;
@@ -28,4 +29,5 @@ mod store;
 
 pub use chat::{ChatMessage, Reaction, ReceiptKind, Update};
 pub use error::{Error, Result};
-pub use messenger::{ContactInfo, Messenger, Sent};
+pub use link::History;
+pub use messenger::{ContactInfo, DeviceInfo, Messenger, Sent};

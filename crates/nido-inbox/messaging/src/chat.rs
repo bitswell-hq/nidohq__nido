@@ -135,6 +135,23 @@ pub enum Update {
         contact: String,
         expires_in: Option<u64>,
     },
+    /// A device of the contact's connected to this one: they linked a new
+    /// device, or (on our newly linked device) they connected to it.
+    DeviceAdded {
+        contact: String,
+        fingerprint: String,
+    },
+    /// This device was linked by our device `fingerprint`: the archive
+    /// brought `contacts` contacts and `messages` messages.
+    Linked {
+        fingerprint: String,
+        contacts: usize,
+        messages: usize,
+    },
+    /// Our newly linked device was introduced to this many contacts.
+    Introduced {
+        contacts: usize,
+    },
 }
 
 /// A timer as people say it: `30s`, `5m`, `8h`, `1d`, `1w`, or plain seconds.
