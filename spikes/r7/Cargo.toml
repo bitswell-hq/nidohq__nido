@@ -1,0 +1,19 @@
+[package]
+name = "spike-r7-stark-name-age"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Spike R7: hash-only STARK that a holder owns a Nido name registered over a year ago, without saying which"
+
+# Standalone: never part of the repository workspace.
+[workspace]
+
+[dependencies]
+# 0xMiden/miden-vm: a STARK-based VM; proofs use hash functions only (no
+# elliptic curves, no pairing wrapper).
+miden-vm = { version = "=0.36.7", features = ["concurrent"] }
+miden-core = "=0.36.7"
+
+[profile.release]
+debug = false
