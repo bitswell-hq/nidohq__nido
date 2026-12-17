@@ -1,0 +1,30 @@
+From: Invoices <billing@saas.example>
+To: alias@mail.nido.fyi
+Subject: Invoice INV-77 attached
+Message-ID: <fixture-06@example.com>
+Date: Thu, 17 Dec 2026 07:06:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b06"
+
+--b06
+Content-Type: text/plain; charset=utf-8
+
+Invoice INV-77 is attached.
+--b06
+Content-Type: application/pdf; name="INV-77.pdf"
+Content-Disposition: attachment; filename="INV-77.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQKJSB0aW55IHRlc3QgYXR0YWNobWVudAolUERGLTEuNAolIHRpbnkgdGVzdCBhdHRh
+Y2htZW50CiVQREYtMS40CiUgdGlueSB0ZXN0IGF0dGFjaG1lbnQKJVBERi0xLjQKJSB0aW55IHRl
+c3QgYXR0YWNobWVudAolUERGLTEuNAolIHRpbnkgdGVzdCBhdHRhY2htZW50CiVQREYtMS40CiUg
+dGlueSB0ZXN0IGF0dGFjaG1lbnQKJVBERi0xLjQKJSB0aW55IHRlc3QgYXR0YWNobWVudAolUERG
+LTEuNAolIHRpbnkgdGVzdCBhdHRhY2htZW50CiVQREYtMS40CiUgdGlueSB0ZXN0IGF0dGFjaG1l
+bnQKJVBERi0xLjQKJSB0aW55IHRlc3QgYXR0YWNobWVudAolUERGLTEuNAolIHRpbnkgdGVzdCBh
+dHRhY2htZW50CiVQREYtMS40CiUgdGlueSB0ZXN0IGF0dGFjaG1lbnQKJVBERi0xLjQKJSB0aW55
+IHRlc3QgYXR0YWNobWVudAolUERGLTEuNAolIHRpbnkgdGVzdCBhdHRhY2htZW50CiVQREYtMS40
+CiUgdGlueSB0ZXN0IGF0dGFjaG1lbnQKJVBERi0xLjQKJSB0aW55IHRlc3QgYXR0YWNobWVudAol
+UERGLTEuNAolIHRpbnkgdGVzdCBhdHRhY2htZW50CiVQREYtMS40CiUgdGlueSB0ZXN0IGF0dGFj
+aG1lbnQKJVBERi0xLjQKJSB0aW55IHRlc3QgYXR0YWNobWVudAolUERGLTEuNAolIHRpbnkgdGVz
+dCBhdHRhY2htZW50Cg==
+--b06--
