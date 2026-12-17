@@ -1,7 +1,7 @@
 //! Known-answer vectors for `spec/inbox-records.md`.
 //!
-//! The crate builds a key bundle, alias keys, tokens, a sealed envelope and a
-//! sealed state from fixed inputs. Then a second implementation, written from
+//! The crate builds a key bundle, alias keys, tokens, a sealed envelope, a
+//! sealed state and a name record from fixed inputs. Then a second implementation, written from
 //! the spec's text with the underlying crates (`hkdf`, `hmac`,
 //! `chacha20poly1305`, `hpke`) and the spec's label strings typed out as
 //! literals, opens and re-derives every one of them. The result is committed
@@ -27,6 +27,7 @@ use nido_inbox_core::derive::{alias_keypair, mailbox_read_token};
 use nido_inbox_core::gateway::{mailbox_write_token, MAX_MAIL_BYTES};
 use nido_inbox_core::keys::{AeadCustody, KeyBundle, PrfSecret, RecoveryKey, RootKeyCustody};
 use nido_inbox_core::mailbox::MailboxId;
+use nido_inbox_core::name::NameRecord;
 use nido_inbox_core::relay::{MAX_BLOB_BYTES, RETENTION_SECS};
 use nido_inbox_core::rng::rng_from_seed;
 use nido_inbox_core::seal::{HpkeSealer, MailSealer, ENVELOPE_MAGIC};
@@ -106,6 +107,7 @@ Date: Thu, 17 Dec 2026 07:00:00 +0000\r\n\r\nIt is on its way.\r\n";
             status: AliasStatus::Active,
             read_up_to: 0,
         }],
+        names: vec![],
     };
     let sealed_state = pickle(&root, &state, &mut rng).unwrap();
     let route = Route {
@@ -114,6 +116,15 @@ Date: Thu, 17 Dec 2026 07:00:00 +0000\r\n\r\nIt is on its way.\r\n";
         status: AliasStatus::Active,
     };
     let bundle_json = serde_json::to_value(&bundle).unwrap();
+    // A name record and mail to it, drawn after everything above so adding
+    // them left the earlier vectors unchanged.
+    let name_mailbox = MailboxId::generate(&mut rng);
+    let record = NameRecord::new(&root, "willem", "https://relay.example", &name_mailbox).unwrap();
+    let record_bytes = record.to_bytes();
+    let note: &[u8] = b"From: a friend\r\nSubject: found you by name\r\n\r\nHello.\r\n";
+    let name_envelope = HpkeSealer
+        .seal(&record.public_key, &record.aad(), note, &mut rng)
+        .unwrap();
 
     // The second implementation opens and re-derives all of it.
     let passkey_info = b"nido-inbox/v1/root-wrap/passkey";
@@ -174,6 +185,37 @@ Date: Thu, 17 Dec 2026 07:00:00 +0000\r\n\r\nIt is on its way.\r\n";
     let state_json: Value = serde_json::from_slice(&state_plain).unwrap();
     assert_eq!(state_json, serde_json::to_value(&state).unwrap());
 
+    let nb = name_mailbox.as_bytes();
+    let name_ikm = spec_hkdf(&root_bytes, &[b"nido-inbox/v1/alias-hpke", nb]);
+    let (name_sk, name_pk) = X25519HkdfSha256::derive_keypair(&name_ikm);
+    let name_pk: [u8; 32] = name_pk.to_bytes().into();
+    let name_write = spec_hkdf(&root_bytes, &[b"nido-inbox/v1/name-write", nb]);
+    let record_json: Value = serde_json::from_slice(&record_bytes).unwrap();
+    assert_eq!(record_json["v"], 1);
+    assert_eq!(unhex(&record_json["mailbox"]), nb.to_vec());
+    assert_eq!(
+        unhex(&record_json["public_key"]),
+        name_pk.to_vec(),
+        "name public key"
+    );
+    assert_eq!(
+        unhex(&record_json["write_token"]),
+        name_write.to_vec(),
+        "name write token"
+    );
+    let enc =
+        <X25519HkdfSha256 as hpke::Kem>::EncappedKey::from_bytes(&name_envelope[4..36]).unwrap();
+    let opened = hpke::single_shot_open::<ChaCha20Poly1305, HkdfSha256, X25519HkdfSha256>(
+        &OpModeR::Base,
+        &name_sk,
+        &enc,
+        b"nido-inbox/v1/mail",
+        &name_envelope[36..],
+        b"nido-inbox/v1/name/willem",
+    )
+    .expect("mail to a name opens as the spec says");
+    assert_eq!(opened, note);
+
     // The committed vectors.
     let vectors = json!({
         "protocol": PROTOCOL_LABEL,
@@ -220,6 +262,16 @@ Date: Thu, 17 Dec 2026 07:00:00 +0000\r\n\r\nIt is on its way.\r\n";
             "encapsulated_key": hex::encode(&envelope[4..36]),
             "hpke_info": "nido-inbox/v1/mail",
             "aad": address.to_string(),
+        },
+        "name_record": {
+            "mailbox_id": name_mailbox.to_hex(),
+            "write_token": hex::encode(name_write),
+            "write_token_hash": record.write_token.hash().to_hex(),
+            "record": record_json,
+            "record_bytes_utf8": String::from_utf8(record_bytes.clone()).unwrap(),
+            "mail": String::from_utf8(note.to_vec()).unwrap(),
+            "aad": "nido-inbox/v1/name/willem",
+            "envelope_hex": hex::encode(&name_envelope),
         },
         "local_state": {
             "plaintext": state_json,

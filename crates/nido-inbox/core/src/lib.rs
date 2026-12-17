@@ -36,6 +36,7 @@ pub mod grant;
 mod hexser;
 pub mod keys;
 pub mod mailbox;
+pub mod name;
 pub mod relay;
 pub mod rng;
 pub mod seal;

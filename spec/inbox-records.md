@@ -27,6 +27,8 @@ with v1 keys.
 | Local state key | HKDF → XChaCha20-Poly1305 | root key | info and AAD `nido-inbox/v1/state` |
 | Sealing mail | HPKE base mode | alias public key | HPKE info `nido-inbox/v1/mail`; AAD the alias address |
 | Gateway write token | HMAC-SHA256 | gateway key | message `nido-inbox/v1/gateway-write` ‖ mailbox id |
+| Name mailbox write token | HKDF | root key | info `nido-inbox/v1/name-write` ‖ mailbox id |
+| Sealing mail to a name | HPKE base mode | the name record's public key | HPKE info `nido-inbox/v1/mail`; AAD `nido-inbox/v1/name/` ‖ name |
 
 ## Root key and key bundle
 
@@ -125,7 +127,8 @@ the root key:
 state = nonce (24 bytes) ‖ XChaCha20-Poly1305(key = state key, AAD "nido-inbox/v1/state", JSON)
 ```
 
-The JSON is `{"aliases": [AliasRecord...]}`, where each record is:
+The JSON is `{"aliases": [AliasRecord...], "names": [NameMailbox...]}`
+(`names` is left out while empty), where each alias record is:
 
 | Field | Meaning |
 |---|---|
@@ -136,8 +139,46 @@ The JSON is `{"aliases": [AliasRecord...]}`, where each record is:
 | `status` | `active` or `revoked` |
 | `read_up_to` | highest sequence number already read from the relay |
 
+and each `NameMailbox` holds `name`, `mailbox_id`, `relay`, `created_at`,
+`status` and `read_up_to`, with the same meanings.
+
 A new nonce is drawn for every save. The state never leaves the user's
 devices except sealed.
+
+## Name records
+
+A name record says where to write to the holder of a Nido name, so a sender
+who knows only the name can write with no card exchanged. It is public: the
+account publishes it on chain next to the name, in the inbox record contract
+(`contracts/inbox-record`).
+
+```json
+{"mailbox":"<hex>","name":"willem","public_key":"<hex>","relay":"https://...","v":1,"write_token":"<hex>"}
+```
+
+| Field | Meaning |
+|---|---|
+| `v` | `1`. A reader refuses any other value |
+| `name` | the Nido name: 1 to 15 of `a-z` and `0-9`, starting with a letter |
+| `relay` | the relay that holds the mailbox |
+| `mailbox` | the name's mailbox id, 32 random bytes as hex; one per name |
+| `public_key` | the alias HPKE public key for that mailbox id (same derivation as an alias) |
+| `write_token` | `nido-inbox/v1/name-write` ‖ mailbox id from the root key; anyone holding the record may write with it, never read |
+
+The bytes published are the record's compact JSON, at most 1024 bytes (about
+300 in practice). Mail to a name is a sealed envelope like any other, with
+AAD `nido-inbox/v1/name/` ‖ name, so an envelope written to one name does not
+open as mail to another. The relay registers the mailbox with the read token
+hash (`mailbox-read`, as for an alias) and the hash of the name write token.
+
+**On chain.** `contracts/inbox-record` pins one name registry at
+construction. `set(owner, record)` and `clear(owner)` need the owner's
+authorization; `lookup(name)` asks the registry who owns the name and returns
+that owner and their record. Records are kept by owner address, not by name,
+so a transferred or released name stops returning the old holder's record.
+
+**Changing it.** Publishing a new mailbox and setting the new record replaces
+the old one; the old write token then reaches a mailbox nobody reads.
 
 ## Versioning
 

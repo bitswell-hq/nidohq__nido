@@ -13,12 +13,17 @@ use zeroize::Zeroize;
 use crate::alias::AliasRecord;
 use crate::derive::state_key;
 use crate::keys::RootKey;
+use crate::name::NameMailbox;
 use crate::rng::{random_array, CryptoRng};
 use crate::{Error, Result, PROTOCOL_LABEL};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InboxState {
     pub aliases: Vec<AliasRecord>,
+    /// Mailboxes published next to Nido names. Omitted while empty, so state
+    /// written before names existed reads and writes the same bytes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<NameMailbox>,
 }
 
 fn aad() -> String {
@@ -95,6 +100,7 @@ mod tests {
                 status: AliasStatus::Active,
                 read_up_to: 0,
             }],
+            names: vec![],
         };
         let bytes = pickle(&root, &state, &mut rng).unwrap();
         assert!(!bytes.windows(5).any(|w| w == b"otter"));
