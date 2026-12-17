@@ -153,6 +153,9 @@ pub trait MailboxClient {
     fn fetch_since(&self, id: &MailboxId, read: &Token, since: u64) -> Result<Vec<StoredMessage>>;
     /// Delete every message up to and including `up_to`; returns how many.
     fn ack(&self, id: &MailboxId, read: &Token, up_to: u64) -> Result<usize>;
+    /// Delete the mailbox and everything in it; returns how many messages
+    /// were dropped.
+    fn delete(&self, id: &MailboxId, read: &Token) -> Result<usize>;
 }
 
 /// A [`MailboxClient`] that talks to an in-process [`RelayStore`]: for tests
@@ -195,5 +198,9 @@ impl<S: RelayStore> MailboxClient for LocalMailbox<S> {
     fn ack(&self, id: &MailboxId, read: &Token, up_to: u64) -> Result<usize> {
         let now = (self.clock)();
         self.with_store(|s| s.ack(id, read, up_to, now))
+    }
+
+    fn delete(&self, id: &MailboxId, read: &Token) -> Result<usize> {
+        self.with_store(|s| s.delete_mailbox(id, read))
     }
 }

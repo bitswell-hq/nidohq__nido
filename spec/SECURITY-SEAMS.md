@@ -5,7 +5,7 @@ decides how cryptography is used. A focused review starts here. Code lives in
 `crates/nido-inbox/` (Rust), `infra/inbox-gateway/` (the Cloudflare Worker)
 and `infra/signin-provider/` (the Sign in with Nido provider).
 
-Libraries: `hpke` 0.15 (RFC 9180), `chacha20poly1305` 0.11, `hkdf` 0.13,
+Libraries: `hpke` 0.15 (RFC 9180), `vodozemac` 0.12 (Olm), `chacha20poly1305` 0.11, `hkdf` 0.13,
 `hmac` 0.13, `sha2` 0.11, `subtle` 2.6, `rand` 0.10 (ChaCha20), `getrandom`
 0.4. Nothing is hand-rolled; the seams below are how those calls are wired.
 
@@ -14,7 +14,7 @@ Libraries: `hpke` 0.15 (RFC 9180), `chacha20poly1305` 0.11, `hkdf` 0.13,
 | 1 | PRF secret → wrapping key | `core/src/keys.rs` `wrapping_key` | HKDF-SHA256, salt `nido-inbox/v1`, info `nido-inbox/v1/root-wrap/passkey`. The PRF secret is never used as a key directly and never derives anything but this wrapping key. |
 | 2 | Wrap and unwrap of the root key | `keys.rs` `wrap_one` / `unwrap_one` | XChaCha20-Poly1305, 192-bit random nonce per wrap, AAD names the path (`.../passkey` or `.../recovery`) so one copy cannot be presented as the other. Wrong secret → `Error::Decrypt`, no partial output. |
 | 3 | Recovery path | `keys.rs` `AeadCustody::recover` | The recovery key is 256 random bits shown as 64 hex characters, so HKDF (not a password hash) is adequate. Every extra unwrap path is another way in; later paths (guardians) must be at least this strong. |
-| 4 | Derivation from the root | `core/src/derive.rs` | HKDF-SHA256 with a distinct info label per key: `alias-hpke`, `mailbox-read`, `state`. The alias key and read token take the 32-byte random mailbox id as context. |
+| 4 | Derivation from the root | `core/src/derive.rs` | HKDF-SHA256 with a distinct info label per key: `alias-hpke`, `mailbox-read`, `state`, `messaging-state`. The alias key and read token take the 32-byte random mailbox id as context. |
 | 5 | Alias key pair | `derive.rs` `alias_keypair` → `seal.rs` `HpkeSealer::derive_keypair` | RFC 9180 `DeriveKeyPair` on 32 bytes of HKDF output. |
 | 6 | Sealing inbound mail | `core/src/seal.rs` | HPKE base mode, DHKEM(X25519)/HKDF-SHA256/ChaCha20-Poly1305, info `nido-inbox/v1/mail`, AAD = the normalised alias address. Envelope `NIB1 ‖ enc ‖ ct`. |
 | 7 | Randomness | `core/src/rng.rs` | Native: 32 bytes from `getrandom` seed a ChaCha20 RNG per process. Worker: 32 bytes from `crypto.getRandomValues` per message seed it inside wasm. A reused seed would reuse the HPKE ephemeral key; the Worker draws a fresh seed for every call. |
@@ -31,6 +31,11 @@ Libraries: `hpke` 0.15 (RFC 9180), `chacha20poly1305` 0.11, `hkdf` 0.13,
 | 18 | Codes and tokens | `index.ts` `authorizeConsent`, `token` | 256 random bits from `crypto.getRandomValues`, stored as SHA-256. Codes are single-use (120 s) and need an atomic take; refresh tokens rotate; every exchange and UserInfo call checks the grant. |
 | 19 | Alias pool | `crates/nido-inbox/signin`, `index.ts` `registerVerify`, `src/gateway.ts` `parsePool` | The device uploads public halves only (alias, mailbox id, HPKE public key, read-token hash). The provider is trusted, like the gateway, to route an alias to the key it was given; a substituted key shows up as mail the device cannot open. |
 | 20 | App revocation | `index.ts` `accountRevoke` | The grant is revoked before the alias, so refresh fails even if the gateway call fails; the alias revoke is idempotent and retried. ID tokens already issued stay valid until they expire (600 s). Mail already past the gateway's lookup is still delivered, sealed. |
+| 21 | Messaging sessions | `crates/nido-inbox/messaging/src/olm.rs` | vodozemac 0.12 Olm (pinned), `SessionConfig::version_1`, behind the `SessionCrypto` trait. One one-time key per contact card, spent by the first inbound session. The card maker accepts the identity key the hello's opening message states (trust on first use); fingerprints are shown for comparing in person. |
+| 22 | Messaging mailbox sealing | `messaging/src/crypto.rs` `seal_box` / `open_box` | Every relay blob is sealed again with XChaCha20-Poly1305 under that mailbox's own 32-byte random key, random 192-bit nonce, AAD `nido-inbox/v1/msg-box` ‖ mailbox id. This keeps Olm's opening-message header (sender identity key, base key, one-time key) and ratchet keys away from the relay. Lengths are not padded. |
+| 23 | Contact cards and the hello | `messaging/src/card.rs`, `messenger.rs` `add_contact` | A card carries the intro mailbox's write token and key and a one-time key: secret and single-use, its integrity rests on the channel it was shown over. The importer registers the maker's inbound mailbox with the read-token hash from the card, so never holds the token that reads or deletes it. Mailbox ids, write tokens and box keys otherwise travel only inside the session-encrypted hello. |
+| 24 | Messaging state | `messaging/src/store.rs`, `messenger.rs` | Account, sessions and contacts sealed with XChaCha20-Poly1305 under a 32-byte key: in the CLI `messaging_state_key` from the root (seam 4); on phones a local key in the app sandbox (Keychain / Keystore is a follow-up). Saved before each PUT, so a crash never replays a ratchet step, and before each ACK, so acknowledged messages exist on disk. |
+| 25 | Cutting a contact off | `core/src/relay.rs` `delete_mailbox`, `messenger.rs` `remove_contact` | Deleting a mailbox needs its read token; the sender's write token then gets 404. Messages already stored are dropped with it. Creating a mailbox needs no token, so the sender could re-create the id, but nobody reads it. |
 
 Open items are tracked in `REPORT.md`.
 

@@ -6,6 +6,7 @@
 //! | Mailbox read token | `nido-inbox/v1/mailbox-read` ‖ mailbox id |
 //! | Local state key | `nido-inbox/v1/state` |
 //! | Name mailbox write token (see [`crate::name`]) | `nido-inbox/v1/name-write` ‖ mailbox id |
+//! | Messaging state key (Olm account, sessions, contacts) | `nido-inbox/v1/messaging-state` |
 //!
 //! The salt is always [`PROTOCOL_LABEL`]. The mailbox id is 32 random bytes per
 //! alias, so each alias gets independent keys and the relay learns nothing
@@ -52,6 +53,12 @@ pub(crate) fn state_key(root: &RootKey) -> [u8; 32] {
     expand(root, "state", &[])
 }
 
+/// The key the messaging state (the Olm account, its sessions and the
+/// contact list) is sealed with.
+pub fn messaging_state_key(root: &RootKey) -> [u8; 32] {
+    expand(root, "messaging-state", &[])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +88,8 @@ mod tests {
             &expand(&root, "alias-hpke", a.as_bytes()),
             mailbox_read_token(&root, &a).as_bytes()
         );
+
+        assert_ne!(state_key(&root), messaging_state_key(&root));
 
         let other_root = RootKey::generate(&mut rng);
         assert_ne!(

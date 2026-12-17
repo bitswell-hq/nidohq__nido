@@ -143,6 +143,16 @@ impl MailboxClient for HttpMailbox {
             .map_err(transport)?;
         read::<AckResponse>(resp).map(|r| r.deleted)
     }
+
+    fn delete(&self, id: &MailboxId, token: &Token) -> Result<usize> {
+        let resp = self
+            .agent
+            .delete(&self.mailbox_url(id, ""))
+            .header("Authorization", &format!("Bearer {}", token.to_hex()))
+            .call()
+            .map_err(transport)?;
+        read::<AckResponse>(resp).map(|r| r.deleted)
+    }
 }
 
 /// The gateway's admin endpoints: create and revoke aliases, replay a raw

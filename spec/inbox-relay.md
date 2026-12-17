@@ -28,6 +28,7 @@ A mailbox is 32 random bytes. The relay stores `SHA-256(read token)` and
 | `GET /v1/mailboxes/{id}/messages?since=n` | `Bearer <read token>` | | 200 `{"messages": [{"seq", "received_at", "blob"}]}`, every message with `seq > n`, in order |
 | `POST /v1/mailboxes/{id}/ack` | `Bearer <read token>` | `{"up_to": n}` | 200 `{"deleted": k}`: messages with `seq ≤ n` are deleted |
 | `GET /health` | none | | 200 `{"ok": true, "service", "mail_domain"?}`; the Worker adds `"relay"`: `built-in` or `external` |
+| `DELETE /v1/mailboxes/{id}` | `Bearer <read token>` | | 200 `{"deleted": k}`: the mailbox and its `k` messages are gone; later writes get 404 |
 
 Sequence numbers start at 1 and never repeat within a mailbox. A message never
 acknowledged is deleted 45 days after `received_at`.
