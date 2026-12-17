@@ -12,6 +12,11 @@ nido-inbox-core = { workspace = true, features = ["os-rng"] }
 # its serde form, so an upgrade is a deliberate, tested step.
 vodozemac = { version = "=0.12.0", default-features = false }
 chacha20poly1305.workspace = true
+# The post-quantum handshake secret (pq.rs): X-Wing (X25519 + ML-KEM-768),
+# HKDF-SHA-256 to derive the session layer's keys.
+x-wing = { version = "=0.1.1", features = ["zeroize"] }
+hkdf.workspace = true
+sha2.workspace = true
 zeroize.workspace = true
 serde.workspace = true
 serde_json.workspace = true

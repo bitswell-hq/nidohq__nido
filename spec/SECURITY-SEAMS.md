@@ -7,7 +7,7 @@ and `infra/signin-provider/` (the Sign in with Nido provider).
 
 Libraries: `hpke` 0.15 (RFC 9180), `vodozemac` 0.12 (Olm), `chacha20poly1305` 0.11, `hkdf` 0.13,
 `hmac` 0.13, `sha2` 0.11, `subtle` 2.6, `rand` 0.10 (ChaCha20), `getrandom`
-0.4. Nothing is hand-rolled; the seams below are how those calls are wired.
+0.4, `x-wing` 0.1.1 (X25519 + ML-KEM-768, unaudited). Nothing is hand-rolled; the seams below are how those calls are wired.
 
 | # | Seam | Where | What to check |
 |---|------|-------|---------------|
@@ -37,6 +37,7 @@ Libraries: `hpke` 0.15 (RFC 9180), `vodozemac` 0.12 (Olm), `chacha20poly1305` 0.
 | 24 | Messaging state | `messaging/src/store.rs`, `messenger.rs` | Account, sessions and contacts sealed with XChaCha20-Poly1305 under a 32-byte key: in the CLI `messaging_state_key` from the root (seam 4); on phones a local key in the app sandbox (Keychain / Keystore is a follow-up). Saved before each PUT, so a crash never replays a ratchet step, and before each ACK, so acknowledged messages exist on disk. |
 | 25 | Cutting a contact off | `core/src/relay.rs` `delete_mailbox`, `messenger.rs` `remove_contact` | Deleting a mailbox needs its read token; the sender's write token then gets 404. Messages already stored are dropped with it. Creating a mailbox needs no token, so the sender could re-create the id, but nobody reads it. |
 | 26 | Rich messages | `messaging/src/payload.rs` (schema v2), `chat.rs`, `messenger.rs` `apply` | Replies, reactions, edits, deletes, receipts and timers travel inside the session encryption, so the relay sees only another blob. Edits and deletes are accepted only for the sender's own messages within 24 hours; reactions only on live messages in that conversation; a repeated message id is dropped. Deletes and disappearing timers are requests the other client honours: a modified client can keep the text, as in every messenger. Read receipts tell the contact when a message was opened (on by default; off sends none and shows none). |
+| 27 | Post-quantum session layer | `messaging/src/pq.rs` `HybridCrypto` (not the default) | An X-Wing one-time key per card, after Olm's 32 bytes. The opener encapsulates; HKDF-SHA256 over the shared secret, info `nido-inbox/v1/pq-session` ‖ length-prefixed responder identity key, Olm one-time key, ciphertext → one key per direction. Each Olm message is sealed again with XChaCha20-Poly1305, random nonce, AAD `nido-inbox/v1/pq-msg` ‖ kind ‖ opener; the outer kind must match the inner Olm message's. Keys are fixed per session (no post-quantum ratchet). The X-Wing seed is dropped only after Olm accepts; at most 100 are kept. Classical cards are refused, not downgraded. |
 
 Open items are tracked in `REPORT.md`.
 
