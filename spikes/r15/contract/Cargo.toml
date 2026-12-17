@@ -1,0 +1,30 @@
+[package]
+name = "r15-stark-verifier"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true, features = ["alloc"] }
+p3-air.workspace = true
+p3-baby-bear.workspace = true
+p3-challenger.workspace = true
+p3-commit.workspace = true
+p3-dft.workspace = true
+p3-field.workspace = true
+p3-fri.workspace = true
+p3-matrix.workspace = true
+p3-merkle-tree.workspace = true
+p3-symmetric.workspace = true
+p3-uni-stark.workspace = true
+postcard.workspace = true
+
+[features]
+default = ["poseidon2"]
+# The Poseidon2 entry point. Off, the contract is the SHA-256 verifier only,
+# which is the build that fits Soroban's contract size limit.
+poseidon2 = []

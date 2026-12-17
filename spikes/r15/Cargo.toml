@@ -1,0 +1,31 @@
+# Spike R15: a Plonky3 STARK verifier inside one Soroban contract call.
+# Standalone workspace: never part of the repository workspace.
+[workspace]
+resolver = "2"
+members = ["contract", "harness"]
+
+[workspace.dependencies]
+p3-air = { version = "0.8", default-features = false }
+p3-baby-bear = { version = "0.8", default-features = false }
+p3-challenger = { version = "0.8", default-features = false }
+p3-commit = { version = "0.8", default-features = false }
+p3-dft = { version = "0.8", default-features = false }
+p3-field = { version = "0.8", default-features = false }
+p3-fri = { version = "0.8", default-features = false }
+p3-matrix = { version = "0.8", default-features = false }
+p3-merkle-tree = { version = "0.8", default-features = false }
+p3-symmetric = { version = "0.8", default-features = false }
+p3-uni-stark = { version = "0.8", default-features = false }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+soroban-sdk = "27.0.2"
+
+# Soroban's usual contract profile: small wasm.
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+debug = 0
+strip = "symbols"
+debug-assertions = false
+panic = "abort"
+codegen-units = 1
+lto = true
