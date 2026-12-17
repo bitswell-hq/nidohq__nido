@@ -70,7 +70,7 @@ fi
 if [[ -x "$GATEWAY_DIR/node_modules/.bin/wrangler" ]]; then
   line PASS kit "wrangler (repo-local)" "$("$GATEWAY_DIR/node_modules/.bin/wrangler" --version 2>/dev/null | tail -1)"
 elif [[ -f "$GATEWAY_DIR/package.json" ]]; then
-  line FIX kit "wrangler (repo-local)" "npm ci --prefix $GATEWAY_DIR"
+  line FIX kit "wrangler (repo-local)" "(cd $GATEWAY_DIR && npm ci)"
 else
   line FIX kit "wrangler (repo-local)" "infra/inbox-gateway not present on this branch yet"
 fi
