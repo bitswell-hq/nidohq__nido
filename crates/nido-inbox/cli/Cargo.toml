@@ -1,0 +1,33 @@
+[package]
+name = "nido-inbox-cli"
+description = "nido-inbox: create, list and revoke mail aliases, read the encrypted inbox, and check a gateway end to end."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "nido-inbox"
+path = "src/main.rs"
+
+[features]
+# The labelled test key in place of a passkey (`init --test-key`), the mock
+# grant checker, and the offline gateway. Debug builds only.
+test-stand-ins = ["nido-inbox-core/test-stand-ins", "nido-inbox-relay/test-stand-ins"]
+
+[dependencies]
+nido-inbox-core = { workspace = true, features = ["os-rng"] }
+nido-inbox-relay.workspace = true
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+mail-parser = "0.11"
+ureq.workspace = true
+
+[dev-dependencies]
+nido-inbox-relay = { workspace = true, features = ["test-stand-ins"] }
+
+[[test]]
+name = "e2e"
+required-features = ["test-stand-ins"]
