@@ -1,0 +1,22 @@
+[package]
+name = "nido-inbox-messaging"
+description = "One-to-one Nido messaging over inbox mailboxes: contact cards, Olm sessions (vodozemac) behind a SessionCrypto trait, per-direction mailboxes, and pickled state."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nido-inbox-core = { workspace = true, features = ["os-rng"] }
+# Olm (double ratchet) for one-to-one sessions. Pinned: session pickles are
+# its serde form, so an upgrade is a deliberate, tested step.
+vodozemac = { version = "=0.12.0", default-features = false }
+chacha20poly1305.workspace = true
+zeroize.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
