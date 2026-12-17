@@ -76,12 +76,27 @@ More tests check each part:
 | `an_invite_seeds_one_contact_and_the_relay_refuses_a_second_use` | messaging | the first contact is seeded, and the second use is refused before the inviter reads |
 | `the_relay_refuses_an_invite_after_its_deadline` | messaging | with the relay's clock past the deadline and the joiner's not, the relay refuses |
 
+## With a Nido name, on testnet
+
+`scripts/invite-name-testnet.sh` runs the invite on top of name records. It
+uses throwaway keys funded by friendbot and a scratch Stellar config. The
+relay and inboxes are local.
+1. Bob registers a random name on Nido's testnet name registry and publishes
+   his inbox record next to it.
+2. Bob opens Alice's one-use link under that name. Carol, opening it next, is
+   refused.
+3. Alice reads "new contact: <name>", looks the name up on chain (owner and
+   record match), and mails Bob through the record. Bob reads it.
+4. They exchange a message.
+5. The script clears the record and releases the name, so the shared
+   registry is left as it was (`--keep` leaves them up).
+
 ## Next
 
-- **Name invitations.** An invite that also reserves a Nido name for the
-  joiner and publishes their inbox record next to it (see the name-record
-  work). Then the inviter's contact is bound to a name, not only a
-  fingerprint.
+- **Name invitations, as a protocol step.** On testnet today the joiner
+  reserves the name with their own key (below). Next, the invite itself
+  would carry a sponsor's grant to register one, so a new user gets a name
+  without funding an account.
 - **Group invites.** Groups have their own invite links, which admit any
   number of people up to a count (`nido-inbox group invite`). They could use
   the same relay write limit on their drop mailbox.
