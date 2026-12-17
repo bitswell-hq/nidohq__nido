@@ -3,7 +3,7 @@
 # root Cargo.toml excludes this directory, as it does crates/agent-host).
 [workspace]
 resolver = "2"
-members = ["core", "relay"]
+members = ["core", "relay", "signin"]
 
 [workspace.package]
 version = "0.1.0"
