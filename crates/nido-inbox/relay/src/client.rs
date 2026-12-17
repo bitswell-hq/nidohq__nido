@@ -57,6 +57,30 @@ impl HttpMailbox {
         }
     }
 
+    /// Register a gated mailbox: writes need a live grant in `contract`
+    /// (`C...`) rather than a write token. The relay must check grants.
+    pub fn create_gated(
+        &self,
+        id: &MailboxId,
+        read_hash: &TokenHash,
+        contract: &str,
+    ) -> Result<()> {
+        // No standing write token: the hash of one nobody keeps.
+        let unused =
+            nido_inbox_core::mailbox::Token::generate(&mut nido_inbox_core::rng::os_rng()?);
+        let body = CreateMailbox {
+            read_token_hash: read_hash.to_hex(),
+            write_token_hash: unused.hash().to_hex(),
+            write_grants: Some(contract.to_string()),
+        };
+        let resp = self
+            .agent
+            .put(&self.mailbox_url(id, ""))
+            .send_json(&body)
+            .map_err(transport)?;
+        read::<Empty>(resp).map(|_| ())
+    }
+
     pub fn health(&self) -> Result<Health> {
         read(
             self.agent
@@ -79,6 +103,7 @@ impl MailboxClient for HttpMailbox {
         let body = CreateMailbox {
             read_token_hash: read_hash.to_hex(),
             write_token_hash: write.to_hex(),
+            write_grants: None,
         };
         let resp = self
             .agent

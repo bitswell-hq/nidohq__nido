@@ -266,7 +266,7 @@ Date: Thu, 17 Dec 2026 07:00:00 +0000\r\n\r\nIt is on its way.\r\n";
         "name_record": {
             "mailbox_id": name_mailbox.to_hex(),
             "write_token": hex::encode(name_write),
-            "write_token_hash": record.write_token.hash().to_hex(),
+            "write_token_hash": record.write_token.as_ref().unwrap().hash().to_hex(),
             "record": record_json,
             "record_bytes_utf8": String::from_utf8(record_bytes.clone()).unwrap(),
             "mail": String::from_utf8(note.to_vec()).unwrap(),

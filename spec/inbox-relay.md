@@ -34,6 +34,19 @@ acknowledged is deleted 45 days after `received_at`.
 
 The relay never sees plaintext, keys or names: only `(mailbox id, blob, time)`.
 
+### Gated mailboxes
+
+A relay started with a Soroban RPC endpoint (`nido-inbox-relay --grants-rpc
+URL`) also serves gated mailboxes. `PUT /v1/mailboxes/{id}` may carry
+`"write_grants": "C..."`, the contract that holds the mailbox's write grants
+(`contracts/inbox-record`). A relay that does not check grants refuses it
+(400). For a gated mailbox, `POST .../messages` takes a bearer token whose
+`SHA-256` is granted for this mailbox: the relay reads the contract's
+persistent entry `Grant(mailbox id, token hash)` with `getLedgerEntries` and
+answers 401 unless it exists and is live. The stored write token hash is not
+used. Nothing is cached: a `revoke` on chain stops the next write. Reading
+and acknowledging are unchanged.
+
 ## Gateway
 
 The routing table maps an alias's local part to `{mailbox_id, public_key,

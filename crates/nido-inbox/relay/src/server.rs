@@ -23,6 +23,7 @@ use nido_inbox_core::Error;
 use serde::{Deserialize, Serialize};
 use tiny_http::{Header, Method, Response, Server};
 
+use crate::grants::{check_contract, GrantLookup};
 use crate::protocol::*;
 
 /// Seconds since the Unix epoch. Swappable so tests can move time.
@@ -51,6 +52,9 @@ struct Persisted {
     store: MemoryRelayStore,
     #[serde(default)]
     routes: MemoryRouteTable,
+    /// Gated mailboxes (hex id) and the contract holding their write grants.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    gates: std::collections::BTreeMap<String, String>,
 }
 
 struct State {
@@ -58,6 +62,7 @@ struct State {
     state_file: Option<PathBuf>,
     gateway: Option<GatewayConfig>,
     clock: Clock,
+    grants: Option<Box<dyn GrantLookup>>,
 }
 
 /// A relay (and optional gateway) ready to serve.
@@ -83,8 +88,16 @@ impl Relay {
                 state_file,
                 gateway,
                 clock,
+                grants: None,
             },
         })
+    }
+
+    /// Also serve gated mailboxes, whose writes are checked against grants
+    /// on chain through `grants`.
+    pub fn with_grants(mut self, grants: Box<dyn GrantLookup>) -> Self {
+        self.state.grants = Some(grants);
+        self
     }
 }
 
@@ -277,8 +290,23 @@ impl State {
                 serde_json::from_slice(body).map_err(|_| Error::Malformed("request body"))?;
             let read = TokenHash::from_hex(&req.read_token_hash)?;
             let write = TokenHash::from_hex(&req.write_token_hash)?;
+            if let Some(contract) = &req.write_grants {
+                if self.grants.is_none() {
+                    return Err(Error::Malformed(
+                        "write_grants: this relay does not check grants",
+                    ));
+                }
+                check_contract(contract)?;
+            }
+            let gate = self.data.gates.get(&id.to_hex());
+            if self.data.store.has_mailbox(&id) && gate != req.write_grants.as_ref() {
+                return Err(Error::Conflict);
+            }
             let now = self.now();
             self.data.store.create_mailbox(&id, &read, &write, now)?;
+            if let Some(contract) = req.write_grants {
+                self.data.gates.insert(id.to_hex(), contract);
+            }
             self.save()
         })();
         match result {
@@ -292,7 +320,16 @@ impl State {
             let id = MailboxId::from_hex(id)?;
             let token = bearer(auth)?;
             let now = self.now();
-            let seq = self.data.store.put(&id, &token, body.to_vec(), now)?;
+            let seq = match self.data.gates.get(&id.to_hex()) {
+                Some(contract) => {
+                    let grants = self.grants.as_ref().ok_or(Error::Unauthorized)?;
+                    if !grants.is_granted(contract, &id, &token.hash())? {
+                        return Err(Error::Unauthorized);
+                    }
+                    self.data.store.put_authorized(&id, body.to_vec(), now)?
+                }
+                None => self.data.store.put(&id, &token, body.to_vec(), now)?,
+            };
             self.save()?;
             Ok(seq)
         })();

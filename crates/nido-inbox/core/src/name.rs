@@ -1,8 +1,10 @@
 //! Name records: where to write to someone, published next to their Nido name.
 //!
 //! A name record is public. It names a relay, a mailbox on it, the key mail to
-//! that mailbox is sealed to, and a write token anyone holding the record may
-//! use. The account publishes it on chain (`contracts/inbox-record`), so a
+//! that mailbox is sealed to, and how to get to write: either a write token
+//! anyone holding the record may use (an open mailbox), or the contract that
+//! holds the mailbox's write grants (a gated mailbox: the owner hands each
+//! contact a token of their own, grants it on chain, and can revoke it). The account publishes it on chain (`contracts/inbox-record`), so a
 //! sender who knows only the name can look it up and write, with no card
 //! exchanged first.
 //!
@@ -20,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use crate::alias::AliasStatus;
 use crate::derive::{alias_keypair, expand_for};
 use crate::keys::RootKey;
-use crate::mailbox::{MailboxId, Token};
+use crate::mailbox::{MailboxId, Token, TokenHash};
 use crate::seal::AliasPublicKey;
 use crate::{Error, Result, PROTOCOL_LABEL};
 
@@ -48,9 +50,12 @@ pub struct NameRecord {
     pub relay: String,
     pub mailbox: MailboxId,
     pub public_key: AliasPublicKey,
-    /// Lets anyone holding the record write to the mailbox (never read it).
-    #[serde(with = "token_hex")]
-    pub write_token: Token,
+    /// An open mailbox: lets anyone holding the record write (never read).
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "token_hex")]
+    pub write_token: Option<Token>,
+    /// A gated mailbox: the contract (`C...`) holding its write grants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grants: Option<String>,
 }
 
 // Token is a secret and has no PartialEq of its own; records compare by bytes.
@@ -61,7 +66,9 @@ impl PartialEq for NameRecord {
             && self.relay == other.relay
             && self.mailbox == other.mailbox
             && self.public_key == other.public_key
-            && self.write_token.as_bytes() == other.write_token.as_bytes()
+            && self.write_token.as_ref().map(Token::as_bytes)
+                == other.write_token.as_ref().map(Token::as_bytes)
+            && self.grants == other.grants
     }
 }
 
@@ -72,18 +79,23 @@ mod token_hex {
 
     use crate::mailbox::Token;
 
-    pub fn serialize<S: Serializer>(t: &Token, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&t.to_hex())
+    pub fn serialize<S: Serializer>(t: &Option<Token>, s: S) -> Result<S::Ok, S::Error> {
+        match t {
+            Some(t) => s.serialize_str(&t.to_hex()),
+            None => s.serialize_none(),
+        }
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Token, D::Error> {
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Token>, D::Error> {
         let s = String::deserialize(d)?;
-        Token::from_hex(&s).map_err(|_| D::Error::custom("write token"))
+        Token::from_hex(&s)
+            .map(Some)
+            .map_err(|_| D::Error::custom("write token"))
     }
 }
 
 impl NameRecord {
-    /// The record for `name`'s mailbox.
+    /// The record for `name`'s open mailbox.
     pub fn new(root: &RootKey, name: &str, relay: &str, mailbox: &MailboxId) -> Result<Self> {
         if !is_valid_name(name) {
             return Err(Error::Malformed("name"));
@@ -94,11 +106,27 @@ impl NameRecord {
             relay: relay.into(),
             mailbox: *mailbox,
             public_key: alias_keypair(root, mailbox).public,
-            write_token: name_write_token(root, mailbox),
+            write_token: Some(name_write_token(root, mailbox)),
+            grants: None,
         })
     }
 
-    /// The bytes published on chain: compact JSON, sorted keys.
+    /// The record for `name`'s gated mailbox, whose write grants live in
+    /// `grants` (a contract address).
+    pub fn gated(
+        root: &RootKey,
+        name: &str,
+        relay: &str,
+        mailbox: &MailboxId,
+        grants: &str,
+    ) -> Result<Self> {
+        let mut record = Self::new(root, name, relay, mailbox)?;
+        record.write_token = None;
+        record.grants = Some(grants.into());
+        Ok(record)
+    }
+
+    /// The bytes published on chain: compact JSON, fields in the order above.
     pub fn to_bytes(&self) -> Vec<u8> {
         serde_json::to_vec(self).expect("a record serialises")
     }
@@ -115,6 +143,11 @@ impl NameRecord {
         }
         if !is_valid_name(&record.name) {
             return Err(Error::Malformed("name"));
+        }
+        if record.write_token.is_some() == record.grants.is_some() {
+            return Err(Error::Malformed(
+                "name record: needs a write token or grants, not both",
+            ));
         }
         Ok(record)
     }
@@ -145,6 +178,21 @@ pub struct NameMailbox {
     pub status: AliasStatus,
     #[serde(default)]
     pub read_up_to: u64,
+    /// A gated mailbox: the contract holding its write grants.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grants: Option<String>,
+    /// The writers granted so far (gated mailboxes).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writers: Vec<GrantedWriter>,
+}
+
+/// A contact handed a write token for a gated mailbox. The token itself is
+/// not kept: only its hash, which is what the grant on chain names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GrantedWriter {
+    pub label: String,
+    pub token_hash: TokenHash,
+    pub created_at: u64,
 }
 
 #[cfg(test)]
@@ -189,7 +237,7 @@ mod tests {
     fn the_write_token_is_not_the_read_token() {
         let (root, mailbox, record) = fixture();
         assert_ne!(
-            record.write_token.as_bytes(),
+            record.write_token.unwrap().as_bytes(),
             mailbox_read_token(&root, &mailbox).as_bytes()
         );
     }
@@ -205,6 +253,23 @@ mod tests {
         assert!(NameRecord::from_bytes(&bad.to_bytes()).is_err());
         assert!(NameRecord::from_bytes(b"not json").is_err());
         assert!(NameRecord::from_bytes(&[b' '; MAX_RECORD_BYTES + 1]).is_err());
+    }
+
+    #[test]
+    fn a_gated_record_names_its_grants_and_no_token() {
+        let (root, mailbox, open) = fixture();
+        let c = "CA5WWZA4DQPGP7QZC4SEV6RLORMCNLEFUOR3JZ2EWNNZBIKTVLX4JG6Q";
+        let gated = NameRecord::gated(&root, "willem", "http://relay", &mailbox, c).unwrap();
+        let text = String::from_utf8(gated.to_bytes()).unwrap();
+        assert!(text.contains(c) && !text.contains("write_token"), "{text}");
+        assert_eq!(NameRecord::from_bytes(&gated.to_bytes()).unwrap(), gated);
+        assert_eq!(gated.public_key, open.public_key);
+        let mut both = gated.clone();
+        both.write_token = open.write_token.clone();
+        assert!(NameRecord::from_bytes(&both.to_bytes()).is_err());
+        let mut neither = gated;
+        neither.grants = None;
+        assert!(NameRecord::from_bytes(&neither.to_bytes()).is_err());
     }
 
     #[test]

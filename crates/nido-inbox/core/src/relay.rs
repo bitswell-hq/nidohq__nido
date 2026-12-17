@@ -29,6 +29,9 @@ pub trait RelayStore {
         now: u64,
     ) -> Result<()>;
     fn put(&mut self, id: &MailboxId, write: &Token, blob: Vec<u8>, now: u64) -> Result<u64>;
+    /// Append a message whose writer the caller has already authorized by
+    /// other means than the mailbox's write token (a write grant on chain).
+    fn put_authorized(&mut self, id: &MailboxId, blob: Vec<u8>, now: u64) -> Result<u64>;
     fn fetch_since(
         &mut self,
         id: &MailboxId,
@@ -81,6 +84,11 @@ impl MemoryRelayStore {
         self.mailboxes.len()
     }
 
+    /// Whether a mailbox with this id exists.
+    pub fn has_mailbox(&self, id: &MailboxId) -> bool {
+        self.mailboxes.contains_key(id)
+    }
+
     fn mailbox(&mut self, id: &MailboxId) -> Result<&mut Mailbox> {
         self.mailboxes.get_mut(id).ok_or(Error::NotFound)
     }
@@ -119,10 +127,20 @@ impl RelayStore for MemoryRelayStore {
                 limit: MAX_BLOB_BYTES,
             });
         }
-        let mb = self.mailbox(id)?;
-        if !mb.write.matches(write) {
+        if !self.mailbox(id)?.write.matches(write) {
             return Err(Error::Unauthorized);
         }
+        self.put_authorized(id, blob, now)
+    }
+
+    fn put_authorized(&mut self, id: &MailboxId, blob: Vec<u8>, now: u64) -> Result<u64> {
+        if blob.len() > MAX_BLOB_BYTES {
+            return Err(Error::TooLarge {
+                size: blob.len(),
+                limit: MAX_BLOB_BYTES,
+            });
+        }
+        let mb = self.mailbox(id)?;
         mb.expire(now);
         let seq = mb.next_seq;
         mb.next_seq += 1;

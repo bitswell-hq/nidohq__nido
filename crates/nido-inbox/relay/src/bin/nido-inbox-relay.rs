@@ -32,6 +32,10 @@ struct Args {
     /// File holding the admin token (hex) for alias changes and replays.
     #[arg(long)]
     admin_token_file: Option<PathBuf>,
+    /// Serve gated mailboxes: check their write grants on chain through
+    /// this Soroban RPC endpoint (e.g. https://soroban-testnet.stellar.org).
+    #[arg(long)]
+    grants_rpc: Option<String>,
 }
 
 fn main() {
@@ -41,10 +45,14 @@ fn main() {
     } else {
         None
     };
-    let relay = Relay::new(args.state_file.clone(), gateway, system_clock()).unwrap_or_else(|e| {
-        eprintln!("nido-inbox-relay: {e}");
-        std::process::exit(1);
-    });
+    let mut relay =
+        Relay::new(args.state_file.clone(), gateway, system_clock()).unwrap_or_else(|e| {
+            eprintln!("nido-inbox-relay: {e}");
+            std::process::exit(1);
+        });
+    if let Some(rpc) = &args.grants_rpc {
+        relay = relay.with_grants(Box::new(nido_inbox_relay::grants::SorobanGrants::new(rpc)));
+    }
     let running = spawn(&args.listen, relay).unwrap_or_else(|e| {
         eprintln!("nido-inbox-relay: cannot listen on {}: {e}", args.listen);
         std::process::exit(1);

@@ -226,7 +226,7 @@ fn publish_a_name_and_receive_mail_by_name() {
     // The published write token writes; it does not read.
     let relay_client = HttpMailbox::new(&relay.url);
     assert!(relay_client
-        .fetch_since(&record.mailbox, &record.write_token, 0)
+        .fetch_since(&record.mailbox, record.write_token.as_ref().unwrap(), 0)
         .is_err());
 
     // A record edited to another name seals to the same key with a different
@@ -268,5 +268,98 @@ fn publish_a_name_and_receive_mail_by_name() {
         ])
         .status
         .success());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A gated name: the record publishes no write token, each contact gets a
+/// token of their own, the relay takes a write only while that token is
+/// granted (here a stand-in for the contract's ledger entries), and revoking
+/// one contact's grant stops their delivery and nobody else's.
+#[test]
+fn a_gated_name_takes_mail_only_from_granted_writers() {
+    use nido_inbox_core::mailbox::MailboxId;
+    use nido_inbox_core::name::NameRecord;
+    use nido_inbox_relay::grants::MemoryGrants;
+
+    const GRANTS: &str = "CA5WWZA4DQPGP7QZC4SEV6RLORMCNLEFUOR3JZ2EWNNZBIKTVLX4JG6Q";
+    let mut rng = os_rng().unwrap();
+    let chain = MemoryGrants::default();
+    let ledger = chain.0.clone();
+    let relay = spawn(
+        "127.0.0.1:0",
+        Relay::new(None, None, system_clock())
+            .unwrap()
+            .with_grants(Box::new(chain)),
+    )
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "nido-inbox-e2e-gated-{}",
+        Token::generate(&mut rng).to_hex()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let owner = Cli {
+        home: dir.join("owner"),
+    };
+    let sender = Cli {
+        home: dir.join("sender"),
+    };
+    owner.ok(&[
+        "init",
+        "--gateway",
+        &relay.url,
+        "--test-key",
+        "--recovery-key-out",
+        dir.join("recovery").to_str().unwrap(),
+    ]);
+    let record = owner.ok(&["name", "publish", "willem", "--grants", GRANTS]);
+    let parsed = NameRecord::from_bytes(record.trim().as_bytes()).unwrap();
+    assert!(parsed.write_token.is_none() && parsed.grants.as_deref() == Some(GRANTS));
+    assert!(!owner.run(&["name", "publish", "willem"]).status.success());
+
+    let grant = |label: &str| -> serde_json::Value {
+        serde_json::from_str(&owner.ok(&["name", "grant", "willem", "--label", label])).unwrap()
+    };
+    let (alice, bob) = (grant("alice"), grant("bob"));
+    let mailbox = MailboxId::from_hex(alice["mailbox"].as_str().unwrap()).unwrap();
+    let send = |who: &serde_json::Value, text: &str| {
+        sender.run(&[
+            "name",
+            "send",
+            "--record",
+            record.trim(),
+            "--token",
+            who["token"].as_str().unwrap(),
+            "--text",
+            text,
+        ])
+    };
+    // Handed a token but not yet granted on chain: refused.
+    assert!(!send(&alice, "too early").status.success());
+    assert!(!sender
+        .run(&["name", "send", "--record", record.trim(), "--text", "x"])
+        .status
+        .success());
+    for w in [&alice, &bob] {
+        ledger.lock().unwrap().push((
+            GRANTS.into(),
+            mailbox,
+            w["token_hash"].as_str().unwrap().into(),
+        ));
+    }
+    assert!(send(&alice, "from alice").status.success());
+    assert!(send(&bob, "from bob").status.success());
+    // Revoke alice's grant: her next message is refused, bob's still lands.
+    ledger
+        .lock()
+        .unwrap()
+        .retain(|(_, _, h)| h != alice["token_hash"].as_str().unwrap());
+    assert!(!send(&alice, "after revoke").status.success());
+    assert!(send(&bob, "bob again").status.success());
+
+    let inbox = owner.ok(&["inbox"]);
+    assert!(inbox.contains("== name willem (3 message(s))"), "{inbox}");
+    assert!(inbox.contains("| from alice") && !inbox.contains("after revoke"));
+    let list = owner.ok(&["name", "list"]);
+    assert!(list.contains("gated") && list.contains("alice") && list.contains("bob"));
     std::fs::remove_dir_all(&dir).ok();
 }
