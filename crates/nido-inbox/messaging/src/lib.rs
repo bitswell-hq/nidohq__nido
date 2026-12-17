@@ -8,7 +8,9 @@
 //! the hello arrives. Cutting someone off deletes the mailbox they write to.
 //!
 //! Every cryptographic step goes through [`crypto::SessionCrypto`]; the
-//! implementation here is [`olm::OlmCrypto`] over vodozemac. Whatever the relay
+//! implementation here is [`olm::OlmCrypto`] over vodozemac;
+//! [`pq::HybridCrypto`] adds a post-quantum (X-Wing) handshake secret on top
+//! of it. Whatever the relay
 //! stores is sealed a second time under a per-mailbox key, so the relay sees
 //! no identity keys or ratchet headers: only `(mailbox id, blob, time)`.
 //!
@@ -23,6 +25,7 @@ mod error;
 pub mod messenger;
 pub mod olm;
 mod payload;
+pub mod pq;
 mod store;
 
 pub use error::{Error, Result};
