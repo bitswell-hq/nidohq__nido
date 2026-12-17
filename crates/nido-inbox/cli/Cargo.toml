@@ -18,6 +18,7 @@ test-stand-ins = ["nido-inbox-core/test-stand-ins", "nido-inbox-relay/test-stand
 [dependencies]
 nido-inbox-core = { workspace = true, features = ["os-rng"] }
 nido-inbox-relay.workspace = true
+nido-inbox-groups.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -30,4 +31,8 @@ nido-inbox-relay = { workspace = true, features = ["test-stand-ins"] }
 
 [[test]]
 name = "e2e"
+required-features = ["test-stand-ins"]
+
+[[test]]
+name = "groups"
 required-features = ["test-stand-ins"]

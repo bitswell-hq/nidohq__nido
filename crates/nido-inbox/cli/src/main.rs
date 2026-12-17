@@ -6,9 +6,11 @@
 //! nido-inbox alias list
 //! nido-inbox inbox --show-ciphertext
 //! nido-inbox alias revoke quiet-otter-42
+//! nido-inbox group create climbing --as alice
 //! ```
 
 mod check;
+mod group;
 mod home;
 mod send;
 
@@ -94,6 +96,11 @@ enum Command {
         #[arg(long)]
         test_key: bool,
     },
+    /// Group chats: create, invite, add, remove, send, read.
+    Group {
+        #[command(subcommand)]
+        command: group::GroupCommand,
+    },
     /// Send .eml files to an alias through a gateway, as Email Routing would.
     Send {
         /// The alias address to deliver to.
@@ -141,7 +148,7 @@ enum AliasCommand {
     },
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -209,6 +216,7 @@ fn run(home: &Home, command: Command) -> Res<()> {
             recovery_key,
             test_key,
         } => recover(home, &recovery_key, test_key),
+        Command::Group { command } => group::run(home, command),
         Command::Send {
             to,
             via,
