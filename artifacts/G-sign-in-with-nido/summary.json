@@ -1,0 +1,107 @@
+{
+  "ok": true,
+  "at": "2026-12-17T06:30:56.333Z",
+  "issuer": "http://localhost:18787",
+  "gateway": "worker",
+  "checks": [
+    {
+      "name": "discovery: issuer matches",
+      "ok": true,
+      "detail": "http://localhost:18787"
+    },
+    {
+      "name": "discovery: code flow, PKCE S256, pairwise, ES256",
+      "ok": true
+    },
+    {
+      "name": "jwks: one P-256 key with a test- kid and no private part",
+      "ok": true
+    },
+    {
+      "name": "register: one resident passkey on the virtual authenticator",
+      "ok": true
+    },
+    {
+      "name": "authorize request uses PKCE S256, state and nonce",
+      "ok": true
+    },
+    {
+      "name": "consent: hidden alias is the default",
+      "ok": true
+    },
+    {
+      "name": "consent: offers the name address too",
+      "ok": true
+    },
+    {
+      "name": "Demo Notes got the hidden alias, not the name address",
+      "ok": true,
+      "detail": {
+        "email": "rustic-swan-56@mail.nido.fyi",
+        "aliasPreview": "rustic-swan-56@mail.nido.fyi"
+      }
+    },
+    {
+      "name": "id token verifies against the JWKS",
+      "ok": true
+    },
+    {
+      "name": "id token: sub is the pairwise id Demo Notes shows",
+      "ok": true
+    },
+    {
+      "name": "id token: email is the alias, nido_hidden_email true",
+      "ok": true
+    },
+    {
+      "name": "Demo Notes sent its welcome email through the gateway",
+      "ok": true,
+      "detail": {
+        "outcome": "delivered"
+      }
+    },
+    {
+      "name": "the relay holds it sealed: no subject or body in the stored blob",
+      "ok": true,
+      "detail": [
+        {
+          "sealed_bytes": 403,
+          "sealed_has_plaintext": false
+        }
+      ]
+    },
+    {
+      "name": "device opens the welcome email with the alias key",
+      "ok": true,
+      "detail": [
+        {
+          "subject": "Welcome to Demo Notes",
+          "sealed_for": "rustic-swan-56@mail.nido.fyi"
+        }
+      ]
+    },
+    {
+      "name": "refresh works before revocation",
+      "ok": true
+    },
+    {
+      "name": "refresh is refused with invalid_grant",
+      "ok": true,
+      "detail": "Nido refused: invalid_grant. This app can no longer use your account."
+    },
+    {
+      "name": "the next email to the alias bounces as no such address",
+      "ok": true,
+      "detail": "Email bounced: 5.1.1 Address does not exist"
+    },
+    {
+      "name": "nothing new reached the inbox",
+      "ok": true
+    },
+    {
+      "name": "a fresh alias is offered; the revoked one is never reissued",
+      "ok": true,
+      "detail": "vivid-gopher-27@mail.nido.fyi"
+    }
+  ]
+}

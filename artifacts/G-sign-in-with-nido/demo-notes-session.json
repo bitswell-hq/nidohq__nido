@@ -1,0 +1,13 @@
+{
+  "signed_in": true,
+  "has_tokens": true,
+  "user": {
+    "sub": "0t-ke9ozkurhluosTnEP2sHV3bUnIUqdS4CKLY2uwz0",
+    "email": "rustic-swan-56@mail.nido.fyi",
+    "hidden": true
+  },
+  "id_token": "(verified below)",
+  "welcome": {
+    "outcome": "delivered"
+  }
+}

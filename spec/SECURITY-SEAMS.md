@@ -1,0 +1,35 @@
+# Security seams: the encrypted alias inbox
+
+Every place where this repository's own code, rather than a reviewed library,
+decides how cryptography is used. A focused review starts here. Code lives in
+`crates/nido-inbox/` (Rust), `infra/inbox-gateway/` (the Cloudflare Worker)
+and `infra/signin-provider/` (the Sign in with Nido provider).
+
+Libraries: `hpke` 0.15 (RFC 9180), `chacha20poly1305` 0.11, `hkdf` 0.13,
+`hmac` 0.13, `sha2` 0.11, `subtle` 2.6, `rand` 0.10 (ChaCha20), `getrandom`
+0.4. Nothing is hand-rolled; the seams below are how those calls are wired.
+
+| # | Seam | Where | What to check |
+|---|------|-------|---------------|
+| 1 | PRF secret → wrapping key | `core/src/keys.rs` `wrapping_key` | HKDF-SHA256, salt `nido-inbox/v1`, info `nido-inbox/v1/root-wrap/passkey`. The PRF secret is never used as a key directly and never derives anything but this wrapping key. |
+| 2 | Wrap and unwrap of the root key | `keys.rs` `wrap_one` / `unwrap_one` | XChaCha20-Poly1305, 192-bit random nonce per wrap, AAD names the path (`.../passkey` or `.../recovery`) so one copy cannot be presented as the other. Wrong secret → `Error::Decrypt`, no partial output. |
+| 3 | Recovery path | `keys.rs` `AeadCustody::recover` | The recovery key is 256 random bits shown as 64 hex characters, so HKDF (not a password hash) is adequate. Every extra unwrap path is another way in; later paths (guardians) must be at least this strong. |
+| 4 | Derivation from the root | `core/src/derive.rs` | HKDF-SHA256 with a distinct info label per key: `alias-hpke`, `mailbox-read`, `state`. The alias key and read token take the 32-byte random mailbox id as context. |
+| 5 | Alias key pair | `derive.rs` `alias_keypair` → `seal.rs` `HpkeSealer::derive_keypair` | RFC 9180 `DeriveKeyPair` on 32 bytes of HKDF output. |
+| 6 | Sealing inbound mail | `core/src/seal.rs` | HPKE base mode, DHKEM(X25519)/HKDF-SHA256/ChaCha20-Poly1305, info `nido-inbox/v1/mail`, AAD = the normalised alias address. Envelope `NIB1 ‖ enc ‖ ct`. |
+| 7 | Randomness | `core/src/rng.rs` | Native: 32 bytes from `getrandom` seed a ChaCha20 RNG per process. Worker: 32 bytes from `crypto.getRandomValues` per message seed it inside wasm. A reused seed would reuse the HPKE ephemeral key; the Worker draws a fresh seed for every call. |
+| 8 | Mailbox ids and tokens | `core/src/mailbox.rs` | 32 random bytes each. The relay stores SHA-256 of tokens and compares in constant time (`subtle`). The read token is derived from the root (seam 4); the gateway's write token is seam 9. |
+| 9 | Gateway write tokens | `core/src/gateway.rs` `mailbox_write_token` | HMAC-SHA256(gateway secret, `nido-inbox/v1/gateway-write` ‖ mailbox id). The routing table holds no tokens; a leaked table cannot write. A leaked gateway secret can write to every gateway-fed mailbox (not read). |
+| 10 | Local state | `core/src/state.rs` | The alias list is sealed with XChaCha20-Poly1305 under the root-derived state key; random nonce per save. |
+| 11 | Gateway plaintext lifetime | `core/src/gateway.rs` `process`, the Worker's `email` handler | The raw message exists only in the Worker's memory for the one call; it is not logged, stored or forwarded. Logs carry the alias's local part and the outcome only. |
+| 12 | Revocation races | routing table (Durable Object in the Worker) | Revoke marks the route revoked in one storage write; a message already past lookup when revoke lands is still delivered (sealed). Revoked aliases are never reissued. |
+| 13 | Test stand-ins | `keys.rs` `TestPrf`, `grant.rs` `MockGrantChecker` | Behind the `test-stand-ins` feature, off by default; `lib.rs` refuses to compile it without `debug_assertions`. The test PRF's label is public: anything under it is readable by anyone. |
+| 14 | ID token signing | `infra/signin-provider/src/oidc.ts` `signIdToken`, `jwks` | `jose` ES256 with the key's `kid`; the JWK Set publishes `x`/`y` only. The private key lives only in a Worker secret. Tonight it is a labelled test key (`kid` `test-…`). |
+| 15 | Pairwise subjects | `oidc.ts` `pairwiseSub` | HMAC-SHA256 (WebCrypto) under the provider's pairwise secret over length-prefixed label, sector and account id. Whoever holds the secret and the account ids can link one user's subjects across apps. |
+| 16 | PKCE | `oidc.ts` `pkceMatches` | S256 only; the verifier's length and alphabet are checked (RFC 7636); the comparison is constant time. |
+| 17 | Passkey checks | `infra/signin-provider/src/index.ts` `verifyPasskey`, `registerVerify` | `@simplewebauthn/server`; origin and RP id are fixed by `ISSUER` and `RP_ID`; user verification required; each challenge is single-use and lives 5 minutes; the signature counter is stored. |
+| 18 | Codes and tokens | `index.ts` `authorizeConsent`, `token` | 256 random bits from `crypto.getRandomValues`, stored as SHA-256. Codes are single-use (120 s) and need an atomic take; refresh tokens rotate; every exchange and UserInfo call checks the grant. |
+| 19 | Alias pool | `crates/nido-inbox/signin`, `index.ts` `registerVerify`, `src/gateway.ts` `parsePool` | The device uploads public halves only (alias, mailbox id, HPKE public key, read-token hash). The provider is trusted, like the gateway, to route an alias to the key it was given; a substituted key shows up as mail the device cannot open. |
+| 20 | App revocation | `index.ts` `accountRevoke` | The grant is revoked before the alias, so refresh fails even if the gateway call fails; the alias revoke is idempotent and retried. ID tokens already issued stay valid until they expire (600 s). Mail already past the gateway's lookup is still delivered, sealed. |
+
+Open items are tracked in `REPORT.md`.
