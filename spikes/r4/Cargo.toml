@@ -1,0 +1,20 @@
+[package]
+name = "spike-r4-app-keys"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Spike R4: per-app encryption keys derived from the Nido root key and delivered through Sign in with Nido"
+
+# Standalone: never part of the repository workspace.
+[workspace]
+
+[dependencies]
+# RustCrypto primitives only; no construction is written by hand.
+hkdf = "0.13"
+sha2 = "0.11"
+chacha20poly1305 = "0.11"
+getrandom = "0.4"
+# HPKE (rozbb/rust-hpke) with X-Wing, to deliver the app key to the app's
+# browser client only.
+hpke = "=0.15.3"
