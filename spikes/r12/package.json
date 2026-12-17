@@ -1,0 +1,14 @@
+{
+  "name": "nido-spike-r12-atproto-handles",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8790",
+    "test": "node test/run.mjs"
+  },
+  "devDependencies": {
+    "@atproto/crypto": "0.5.9",
+    "@atproto/identity": "0.5.31",
+    "wrangler": "4.175.0"
+  }
+}

@@ -1,0 +1,7 @@
+# Local only: `wrangler dev`. No routes, no deploy target.
+name = "nido-spike-r12-handles"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+NAME_ZONE = "nido.fyi"
