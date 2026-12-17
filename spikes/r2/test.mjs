@@ -17,7 +17,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const ADMIN_TOKEN = randomBytes(32).toString("hex");
 const GATEWAY_KEY = randomBytes(32).toString("hex");
 const DOMAIN = "mail.nido.fyi";
-const GMAIL = "willem.real@gmail.example";
+const GMAIL = "someone@gmail.example";
 
 let base, wrangler, stateDir;
 let log = "";
