@@ -93,6 +93,9 @@ mock_state() { curl -fsS "${CF_API_BASE%/client/v4}/__mock/state"; }
 # ---- the steps (numbers match MORNING.md) ----
 
 step0() { # Preflight: doctor, builds, every test suite.
+  # A fresh clone has no node_modules yet; install them (the fix doctor
+  # would print) before doctor checks for the repo-local wrangler.
+  (cd "$INBOX_GATEWAY_DIR" && { [[ -d node_modules ]] || npm ci --no-audit --no-fund; })
   "$SCRIPTS/doctor.sh" | tee "$work/doctor.txt" | grep -E '\[kit\]|summary'
   (cd "$INBOX_WS" && cargo test --quiet --workspace 2>&1 | grep -E 'test result|FAILED|panicked')
   (cd "$INBOX_WS" && cargo test --quiet -p nido-inbox-cli --features test-stand-ins 2>&1 | grep -E 'test result|FAILED|panicked')
