@@ -7,10 +7,12 @@ its limits, and what to decide in the meeting.
 
 **Version: third draft, 07:39 UTC.** Nothing is merged into `nido-inbox`
 tonight, so you deploy from the kit's branch. To merge the overnight work,
-[section 7](#7-merge-order) recommends one PR,
+[section 7](#7-merge-order) recommends two PRs:
 [#174](https://github.com/bitswell-hq/nidohq__nido/pull/174), which brings
-in 37 PRs in order. [Section 8](#8-integration-rehearsal) shows the
-rehearsal passing on it.
+in 37 PRs in order, then
+[#175](https://github.com/bitswell-hq/nidohq__nido/pull/175), which adds
+the last five. [Section 8](#8-integration-rehearsal) shows the rehearsal
+passing on both.
 
 ## 1. What is ready
 
@@ -157,18 +159,26 @@ From [NAMES.md](NAMES.md), plus what tonight's work raised:
 
 ## 7. Merge order
 
-**Recommended: one merge,
-[#174](https://github.com/bitswell-hq/nidohq__nido/pull/174) "Integrate the
-overnight inbox work"** (branch `fm/p2p-integration-all`, `612396f2`). It
-merges 37 of the PRs below in this order, each with a merge commit, so each
-shows as merged when #174 lands. The rehearsal passes on a fresh clone of it
-(section 8). Its conflicts were all both sides adding next to each other:
-workspace members, `Cargo.lock`, spec table rows, CLI `mod` lines.
+**Recommended: two merges, in this order.** Each needs the same five
+baseline checks waived (see Checks below).
 
-Left out of #174, because each edits the same code as an included PR and
-needs its author to decide: #170 and #172 (invites), #168 (group chats),
-#159 (wake-ups), #162 (private fetch). Merge each after #174, once its
-branch has had `nido-inbox` merged in. Then merge #151, this report.
+1. **[#174](https://github.com/bitswell-hq/nidohq__nido/pull/174)
+   "Integrate the overnight inbox work"** (branch `fm/p2p-integration-all`,
+   `612396f2`). It merges 37 of the PRs below in order, each with a merge
+   commit, so each shows as merged when #174 lands. Its conflicts were all
+   both sides adding next to each other: workspace members, `Cargo.lock`,
+   spec table rows, CLI `mod` lines.
+2. **[#175](https://github.com/bitswell-hq/nidohq__nido/pull/175)
+   "Integrate invites, invite by name, MLS groups, wake-ups and private
+   fetch"** (branch `fm/p2p-integration-followup`, `a5b97d44`). It builds on
+   #174 and adds the five PRs that edit the same code as PRs in #174 (#159,
+   #162, #168, #170, #172). Those overlaps needed a few fixes to the code
+   itself: write grants for mailbox delete, write limits for invites, and
+   the mapping of invite errors.
+
+Then merge #151, this report.
+
+The rehearsal passes on a fresh clone of each (section 8).
 
 **Fallback: one PR at a time**, in the order below.
 
