@@ -208,3 +208,34 @@
 - Copying the Olm account and sessions to the new device (a clone): two
   devices advancing the same ratchets diverge on the first message, and one
   device's acknowledgement deletes the other's mail.
+
+## Rung: media
+
+### Working
+
+- Files up to 25 MiB as sealed blobs on the relay. Each file is sealed
+  under a fresh key bound to a fresh mailbox and put in pieces of at most
+  1 MiB. The text message carries the file's name, type, size, SHA-256 and
+  the blob's mailbox, read token and key. The receiver fetches, opens and
+  checks it on demand. Devices linked with history can open files from
+  before they were linked. Deleting the message for everyone deletes the
+  blob.
+  `(cd crates/nido-inbox && cargo test -p nido-inbox-messaging --test media)`
+- CLI `msg send <contact> --file <path> [caption]` and
+  `msg save <contact> <id> [--out]`; `scripts/e2e-messaging.sh` sends a
+  3 MiB file, checks the relay holds no plaintext, and compares Bob's and
+  a linked device's copies byte for byte. ffi `sendFile` and
+  `attachmentBytes`, covered by the Swift smoke run.
+
+### Could work
+
+- iroh-blobs instead of the relay for large files: the same key-in-message
+  pointer, with a BLAKE3 hash and a node ticket in place of the mailbox. It
+  would move bulk bytes peer-to-peer but needs both devices online and a
+  second transport; the relay path already works offline.
+- Thumbnails and streaming playback: the pointer has room for a small
+  sealed preview; the app shells do not draw attachments yet.
+
+### Dead ends
+
+- None.

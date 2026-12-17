@@ -9,7 +9,25 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::blob::BlobRef;
 pub use crate::payload::ReceiptKind;
+
+/// The largest file a message carries.
+pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
+
+/// A file sent with a message. Its bytes are sealed on the relay under a
+/// key that travels only in the message; fetch them with
+/// [`Messenger::attachment`](crate::Messenger::attachment).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    /// SHA-256 of the file, hex: checked after download.
+    pub sha256: String,
+    #[serde(flatten)]
+    pub(crate) blob: BlobRef,
+}
 
 /// How long after sending a message its sender can still edit it or delete
 /// it for everyone.
@@ -46,6 +64,8 @@ pub struct ChatMessage {
     pub reply_to: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<Reaction>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
     #[serde(default)]
     pub edited: bool,
     /// Deleted for everyone by its sender.
@@ -90,6 +110,7 @@ impl ChatMessage {
         self.deleted = true;
         self.text.clear();
         self.reactions.clear();
+        self.attachments.clear();
         self.reply_to = None;
     }
 

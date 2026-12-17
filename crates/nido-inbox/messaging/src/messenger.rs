@@ -29,10 +29,15 @@ use base64::Engine;
 use nido_inbox_core::mailbox::{MailboxClient, MailboxId, Token};
 use nido_inbox_core::rng::os_rng;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
+use crate::blob;
 use crate::card::ContactCard;
-use crate::chat::{ChatMessage, ReceiptKind, Update, CHANGE_WINDOW_SECS, MAX_REACTION_CHARS};
+use crate::chat::{
+    Attachment, ChatMessage, ReceiptKind, Update, CHANGE_WINDOW_SECS, MAX_ATTACHMENT_BYTES,
+    MAX_REACTION_CHARS,
+};
 use crate::crypto::{fill, BoxKey, SessionCrypto};
 use crate::link::{self, Archive, ArchiveContact, ArchiveGrant, History};
 use crate::olm::OlmCrypto;
@@ -42,6 +47,9 @@ use crate::{Error, Result};
 
 /// The relay a messenger talks to.
 pub type Relay = Arc<dyn MailboxClient + Send + Sync>;
+
+/// The most attachments kept from one incoming message.
+const MAX_ATTACHMENTS: usize = 16;
 
 /// A fresh message id: 16 random bytes, hex.
 fn new_id() -> Result<String> {
@@ -483,12 +491,7 @@ impl<C: SessionCrypto> Messenger<C> {
             archive: sent,
         });
         if result.is_err() {
-            if let (Ok(m), Ok(r)) = (
-                MailboxId::from_hex(&grant.mailbox),
-                Token::from_hex(&grant.read),
-            ) {
-                let _ = self.relay.delete(&m, &r);
-            }
+            blob::delete(&*self.relay, &grant);
         }
         result
     }
@@ -603,6 +606,85 @@ impl<C: SessionCrypto> Messenger<C> {
     /// Send `text` to a contact, as a reply to `reply_to` (a message id, or
     /// a unique prefix of one at least 4 digits long) when given.
     pub fn send_text(&mut self, name: &str, text: &str, reply_to: Option<&str>) -> Result<Sent> {
+        self.send_with(name, text, reply_to, Vec::new())
+    }
+
+    /// Send a file, with `text` as its caption. The file is sealed under a
+    /// fresh key and put on the relay; the message carries the key, so only
+    /// the people (and devices) the message reaches can open it.
+    pub fn send_file(
+        &mut self,
+        name: &str,
+        text: &str,
+        file_name: &str,
+        mime: &str,
+        bytes: &[u8],
+        reply_to: Option<&str>,
+    ) -> Result<Sent> {
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(Error::NotAllowed(format!(
+                "a file is at most {} MiB",
+                MAX_ATTACHMENT_BYTES >> 20
+            )));
+        }
+        self.index(name)?;
+        let file_name = std::path::Path::new(file_name.trim())
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty() && !n.chars().any(char::is_control))
+            .unwrap_or("file")
+            .to_string();
+        let blob = blob::upload(&*self.relay, bytes)?;
+        let attachment = Attachment {
+            name: file_name,
+            mime: mime.to_string(),
+            size: bytes.len() as u64,
+            sha256: hex::encode(Sha256::digest(bytes)),
+            blob,
+        };
+        let sent = self.send_with(name, text, reply_to, vec![attachment.clone()]);
+        if sent.is_err() {
+            blob::delete(&*self.relay, &attachment.blob);
+        }
+        sent
+    }
+
+    /// The bytes of attachment `index` of a message in the conversation with
+    /// `name`, fetched from the relay, opened and checked against its hash.
+    pub fn attachment(
+        &self,
+        name: &str,
+        message: &str,
+        index: usize,
+    ) -> Result<(Attachment, Vec<u8>)> {
+        let i = self.index(name)?;
+        let t = self.find(i, message)?;
+        let attachment = self.state.history[t]
+            .attachments
+            .get(index)
+            .cloned()
+            .ok_or_else(|| Error::NotAllowed("that message has no such file".into()))?;
+        let bytes = blob::download(&*self.relay, &attachment.blob).map_err(|e| match e {
+            Error::Core(nido_inbox_core::Error::NotFound) => {
+                Error::NotAllowed("the file is no longer on the relay".into())
+            }
+            e => e,
+        })?;
+        if hex::encode(Sha256::digest(&bytes)) != attachment.sha256
+            || bytes.len() as u64 != attachment.size
+        {
+            return Err(Error::Session("the file does not match its message".into()));
+        }
+        Ok((attachment, bytes))
+    }
+
+    fn send_with(
+        &mut self,
+        name: &str,
+        text: &str,
+        reply_to: Option<&str>,
+        attachments: Vec<Attachment>,
+    ) -> Result<Sent> {
         let i = self.index(name)?;
         let reply_to = match reply_to {
             Some(target) => {
@@ -619,11 +701,13 @@ impl<C: SessionCrypto> Messenger<C> {
             outgoing: true,
             text: text.to_string(),
             reply_to: reply_to.clone(),
+            attachments: attachments.clone(),
             ..Default::default()
         };
         let body = Body::Text {
             text: text.to_string(),
             reply_to,
+            attachments,
         };
         self.send_body(i, body, Some(record))
     }
@@ -678,6 +762,10 @@ impl<C: SessionCrypto> Messenger<C> {
             target: self.state.history[t].id.clone(),
         };
         self.send_body(i, body, None)?;
+        // Our files go from the relay too.
+        for a in &self.state.history[t].attachments {
+            blob::delete(&*self.relay, &a.blob);
+        }
         self.state.history[t].delete();
         self.save()
     }
@@ -1245,6 +1333,7 @@ impl<C: SessionCrypto> Messenger<C> {
                                 body: Body::Text {
                                     text,
                                     reply_to: None,
+                                    attachments: Vec::new(),
                                 },
                             };
                             self.apply(i, env, inbox, &mut received);
@@ -1310,7 +1399,11 @@ impl<C: SessionCrypto> Messenger<C> {
         let name = self.state.contacts[i].name.clone();
         let ours = |m: &ChatMessage, id: &str| m.contact == name && m.outgoing && m.id == id;
         match env.body {
-            Body::Text { text, reply_to } => {
+            Body::Text {
+                text,
+                reply_to,
+                attachments,
+            } => {
                 if self
                     .state
                     .history
@@ -1327,6 +1420,7 @@ impl<C: SessionCrypto> Messenger<C> {
                     sent_at: env.sent_at,
                     delivered: true,
                     reply_to,
+                    attachments,
                     expires_in: env.expires_in,
                     ..Default::default()
                 };
@@ -1399,7 +1493,11 @@ impl<C: SessionCrypto> Messenger<C> {
         let in_window =
             |m: &ChatMessage| env.sent_at <= m.sent_at.saturating_add(CHANGE_WINDOW_SECS);
         match env.body {
-            Body::Text { text, reply_to } => {
+            Body::Text {
+                text,
+                reply_to,
+                attachments,
+            } => {
                 if env.id.is_empty() || self.state.history.iter().any(|m| theirs(m, &env.id)) {
                     inbox.skipped += 1;
                     return;
@@ -1412,6 +1510,7 @@ impl<C: SessionCrypto> Messenger<C> {
                     sent_at: env.sent_at,
                     delivered: true,
                     reply_to,
+                    attachments: attachments.into_iter().take(MAX_ATTACHMENTS).collect(),
                     expires_in: env.expires_in.filter(|s| *s > 0),
                     ..Default::default()
                 };

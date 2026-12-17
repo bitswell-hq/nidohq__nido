@@ -14,6 +14,9 @@
 //! deletes and receipts name their target by it. `expires_in` (seconds) is
 //! present when the conversation has disappearing messages on.
 //!
+//! A text may carry `attachments`: for each file its name, type, size,
+//! SHA-256, and the relay mailbox, read token and key of the sealed blob.
+//!
 //! Body kinds: `text`, `reaction`, `edit`, `delete`, `receipt`, `timer`. A
 //! receiver ignores a kind it does not know, and reads the fields it knows
 //! from an envelope with a higher `v`, so the schema can grow without
@@ -22,6 +25,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::chat::Attachment;
 use crate::crypto::BoxKey;
 use crate::link::ArchiveGrant;
 
@@ -107,6 +111,9 @@ pub(crate) enum Body {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<String>,
+        /// Files: each sealed on the relay, its key and place here.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
     },
     /// One reaction per person per message: a new one replaces the old,
     /// `remove` takes it away.
@@ -167,6 +174,7 @@ mod tests {
             body: Body::Text {
                 text: "hi".into(),
                 reply_to: Some("aa".into()),
+                attachments: Vec::new(),
             },
         };
         let json = serde_json::to_string(&Payload::Msg(env.clone())).unwrap();

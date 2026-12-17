@@ -118,7 +118,7 @@ SPQR-style ratchet here would still need the following.
    mailbox relay already tolerates blobs of any size. The cost is a few
    hundred bytes per message for a few messages per epoch.
 4. **Persistence discipline.** The ratchet's state joins the sealed pickle
-   under the same save-before-send rule (seam 17), or a restart can reuse a
+   under the same save-before-send rule (seam 24), or a restart can reuse a
    key.
 5. **A decision about MLS first.** Milestone 3 decides whether one-to-one
    messaging moves to MLS, and the openmls spike is already open. If it
