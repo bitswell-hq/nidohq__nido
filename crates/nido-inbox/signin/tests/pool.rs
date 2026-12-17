@@ -77,6 +77,7 @@ fn handed_out_aliases_deliver_sealed_mail_the_device_opens() {
     let w = by_subject("Welcome to Demo Notes");
     assert_eq!(w.sealed_for, alias);
     assert_eq!(w.body, "Your notes are ready.");
+    assert!(!w.sealed_has_plaintext);
     assert_eq!(by_subject("Hi Alice").sealed_for, "alice@mail.nido.fyi");
 
     // What the relay holds is ciphertext only.

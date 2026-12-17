@@ -103,6 +103,9 @@ pub struct OpenedMail {
     pub to: Option<String>,
     pub subject: Option<String>,
     pub body: String,
+    /// Whether the stored blob contains the subject or the body in the
+    /// clear. Always false for a sealed envelope; shown so a demo can say so.
+    pub sealed_has_plaintext: bool,
 }
 
 /// Read every mailbox in `records` from the relay and open what is there.
@@ -141,6 +144,16 @@ pub fn read_inbox(
             });
             let (sealed_for, plain) = opened.ok_or(Error::Decrypt)?;
             let (headers, body) = split_message(&plain);
+            let subject = header(&headers, "subject");
+            let leaks = |needle: &str| {
+                !needle.is_empty()
+                    && message
+                        .blob
+                        .windows(needle.len())
+                        .any(|w| w == needle.as_bytes())
+            };
+            let sealed_has_plaintext =
+                subject.as_deref().is_some_and(leaks) || body.lines().next().is_some_and(leaks);
             out.push(OpenedMail {
                 sealed_for,
                 mailbox_id: record.mailbox_id.to_hex(),
@@ -148,8 +161,9 @@ pub fn read_inbox(
                 sealed_bytes: message.blob.len(),
                 from: header(&headers, "from"),
                 to: header(&headers, "to"),
-                subject: header(&headers, "subject"),
+                subject,
                 body,
+                sealed_has_plaintext,
             });
         }
     }
