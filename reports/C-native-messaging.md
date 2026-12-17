@@ -1,0 +1,135 @@
+# C. Native messaging
+
+## Step 1: sessions behind `SessionCrypto` (`crates/nido-inbox/messaging`)
+
+### Working
+
+- Olm sessions (vodozemac 0.12, pinned) behind one `SessionCrypto` trait; the
+  messenger, cards and mailboxes never name vodozemac.
+  `(cd crates/nido-inbox && cargo test -p nido-inbox-messaging olm::)`
+- Single-use contact cards as `nido-card1:` text (identity key, one-time key,
+  relay, intro mailbox, write token, mailbox key, reply read-token hash),
+  tolerant of wrapped pastes. `cargo test -p nido-inbox-messaging card::`
+- Handshake: the hello goes to the card's intro mailbox and carries the pair's
+  two mailboxes; the maker deletes the intro mailbox once the contact is
+  saved; a second import of the same card fails and is rolled back.
+  `cargo test -p nido-inbox-messaging --test offline a_card_works_once`
+- Offline scenario in process: Bob closed, Alice sends three, Bob reopens from
+  disk and gets them in order; the reverse; both restart and carry on; the
+  relay's blobs contain no text, names or the sender's name; the sealed state
+  files contain no names or text and refuse the wrong key; Bob cuts Alice off
+  and her sends fail with `CutOff`.
+  `cargo test -p nido-inbox-messaging --test offline`
+- Relay `DELETE /v1/mailboxes/{id}` (read token) in the store, the HTTP server
+  and client. `cargo test -p nido-inbox-core relay:: && cargo test -p nido-inbox-relay --test http deleting`
+
+### Could work
+
+- Message length padding to fixed buckets before the mailbox seal (lengths are
+  visible to the relay today).
+- Verifying a card's identity key out of band (fingerprints are shown, nothing
+  enforces a comparison); signing cards with the Ed25519 key the Olm account
+  already has.
+- Per-box relay URLs, so the two directions can live on different relays (one
+  relay for now; the card's relay is the maker's).
+- The gateway Worker's relay does not have `DELETE /v1/mailboxes/{id}` yet; cut
+  off works against `nido-inbox-relay`.
+
+### Dead ends
+
+- Putting Olm messages on the relay as they are: an opening ("pre-key")
+  message carries the sender's Curve25519 identity key in the clear, and every
+  message is a pre-key message until the first reply. Hence the extra
+  per-mailbox seal.
+
+## Step 2: CLI messaging and `scripts/e2e-messaging.sh`
+
+### Working
+
+- `nido-inbox msg card | add | name | send | read | contacts | history | remove | whoami`;
+  the messaging state sits next to the inbox in `<home>/messaging.sealed`,
+  sealed under `messaging_state_key(root)`, so it unlocks like the inbox.
+  `nido-inbox msg card --qr` also draws the card as a terminal QR code.
+- The two-process offline scenario, no human input: relay on a random port,
+  Alice and Bob with separate homes; card, hello, single-use card refused for a
+  third peer; Bob offline while Alice sends three, then all three in order; the
+  reverse; relay and both peers restarted and still talking; both state files
+  sealed; Bob removes Alice, her send exits non-zero with "mailbox is gone",
+  nothing reaches Bob, and her contact list shows the cut-off.
+  `scripts/e2e-messaging.sh` (log in `$NIDO_E2E_LOG_DIR/run-<timestamp>.log`)
+- The relay check decodes every stored blob and searches the bytes for the
+  message text and both names, not the base64.
+
+### Could work
+
+- `msg read --watch N` polls every N seconds for a live two-terminal demo; a
+  push-style wake-up is the notifications rung.
+- Messages to a cut-off contact are kept in history marked "not delivered";
+  there is no retry queue for a relay that is merely down.
+
+### Dead ends
+
+- None in this step.
+
+## Step 3: the UniFFI layer (`crates/nido-inbox/ffi`)
+
+### Working
+
+- One exported `Messenger` object (UniFFI 0.33.0, pinned) over the messaging
+  crate: `open(dataDir, relayUrl)`, `openWithKey(...)`, `newCard`,
+  `addContact`, `setName`, `send`, `poll`, `contacts`, `history`,
+  `removeContact`, `fingerprint`; plus `generateLocalKey` and
+  `isContactCard`. Errors arrive as `MessengerError.CutOff / CardUsed /
+  BadCard / Contact / Relay / Local`, each with a sentence to show.
+  `(cd crates/nido-inbox && cargo test -p nido-inbox-ffi)`
+- Swift and Kotlin bindings generated from the built library
+  (`NidoInbox.swift` + `NidoInboxFFI.h/.modulemap`, `fyi/nido/inbox/nido_inbox_ffi.kt`).
+- The Swift bindings compile against the macOS SDK with swiftc 6.3 and a
+  smoke program runs them against a live relay: card, hello, three messages
+  to a closed peer reopened from disk, a reply, a cut-off refused with
+  `MessengerError.CutOff`. `scripts/ffi-bindings.sh`
+
+### Could work
+
+- Kotlin: generated, not compiled; this Mac has no JDK or kotlinc. With a JDK,
+  `JNA_JAR=/path/to/jna.jar scripts/ffi-bindings.sh` compiles them.
+- The local key sits in a file next to the sealed state (`local.key`, mode
+  600) inside the app sandbox; `openWithKey` is the door for the Keychain /
+  Android Keystore follow-up.
+
+### Dead ends
+
+- Top-level Swift statements in a file other than `main.swift` do not compile
+  when several files form one module; the smoke program is `main.swift`.
+
+## Step 4: SwiftUI and Compose shells (`apps/`)
+
+### Working
+
+- `AliasInbox` in the ffi for the alias and mail screens: create (passkey PRF
+  secret over a salt, recovery key returned once) or, in `test-stand-ins`
+  builds only, the labelled test key; create, list and revoke aliases; fetch
+  and open mail. Same data-directory layout as the CLI home.
+  `(cd crates/nido-inbox && cargo test -p nido-inbox-ffi --features test-stand-ins)`
+- The Rust core cross-compiles for `aarch64-apple-ios-sim`, and the SwiftUI
+  shell (chats with QR card, add contact, conversation; aliases; mail; TEST
+  KEY banner; debug launch arguments) compiles and links into an
+  `IOSSIMULATOR` arm64 `NidoInbox.app` with no Xcode project.
+  `scripts/build-ios.sh`
+
+### Could work
+
+- Running either app: this Mac has no iOS simulator runtime and no Android
+  SDK, so neither has been launched. `scripts/build-ios.sh --run` and
+  `scripts/build-android.sh --run` install, launch with debug arguments, and
+  save a log and screenshot once they exist; `apps/README.md` has the
+  device-to-device offline scenario as commands.
+- The Compose shell is written against the generated Kotlin API but has not
+  been compiled (no JDK, Gradle or SDK here). `scripts/build-android.sh`
+  lists what is missing.
+- The apps keep the gateway admin token (a stand-in for a Perch grant) in
+  the app's data directory.
+
+### Dead ends
+
+- None in this step.

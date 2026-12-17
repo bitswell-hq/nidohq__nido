@@ -1,0 +1,43 @@
+[package]
+name = "nido-inbox-ffi"
+description = "UniFFI bindings for the iOS and Android apps: one Messenger object over the messaging crate."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "nido_inbox_ffi"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[[bin]]
+# Generates the Swift and Kotlin bindings from the built library:
+# cargo run -p nido-inbox-ffi --features bindgen --bin uniffi-bindgen -- generate ...
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+# The labelled test key in place of a passkey (AliasInbox::create_with_test_key).
+# Debug builds only: the core refuses it in release builds.
+test-stand-ins = ["nido-inbox-core/test-stand-ins"]
+
+[dependencies]
+# Pinned: the generated Swift and Kotlin must come from the same UniFFI as
+# the scaffolding in the library, or the checksums they compare at load fail.
+uniffi = "=0.33.0"
+nido-inbox-core = { workspace = true, features = ["os-rng"] }
+nido-inbox-messaging.workspace = true
+nido-inbox-relay.workspace = true
+mail-parser = "0.11"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+nido-inbox-relay = { workspace = true, features = ["test-stand-ins"] }
+
+[[test]]
+name = "aliases"
+required-features = ["test-stand-ins"]

@@ -1,0 +1,11 @@
+From: Coffee Cart <receipts@coffee.example>
+To: alias@mail.nido.fyi
+Subject: Receipt for your flat white
+Message-ID: <fixture-10@example.com>
+Date: Thu, 17 Dec 2026 07:10:00 +0000
+MIME-Version: 1.0
+Content-Type: text/plain; charset=utf-8
+
+Flat white  3.80
+Total       3.80
+Paid by card ending 0000.
