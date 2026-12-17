@@ -36,6 +36,10 @@ struct Args {
     /// this Soroban RPC endpoint (e.g. https://soroban-testnet.stellar.org).
     #[arg(long)]
     grants_rpc: Option<String>,
+    /// Push gateway to ping (`POST <url>/v1/wake`, wake id only) when mail
+    /// lands in a mailbox that registered a wake id.
+    #[arg(long)]
+    push_gateway: Option<String>,
 }
 
 fn main() {
@@ -52,6 +56,9 @@ fn main() {
         });
     if let Some(rpc) = &args.grants_rpc {
         relay = relay.with_grants(Box::new(nido_inbox_relay::grants::SorobanGrants::new(rpc)));
+    }
+    if let Some(url) = &args.push_gateway {
+        relay = relay.with_push(url);
     }
     let running = spawn(&args.listen, relay).unwrap_or_else(|e| {
         eprintln!("nido-inbox-relay: cannot listen on {}: {e}", args.listen);

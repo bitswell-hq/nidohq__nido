@@ -6,6 +6,7 @@
 //! seals and stores mail handed to `POST /v1/deliver`. That makes the whole
 //! pipeline runnable offline on one machine.
 
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -55,6 +56,9 @@ struct Persisted {
     /// Gated mailboxes (hex id) and the contract holding their write grants.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     gates: std::collections::BTreeMap<String, String>,
+    /// Mailbox id (hex) -> the wake id its owner registered.
+    #[serde(default)]
+    wake: BTreeMap<String, String>,
 }
 
 struct State {
@@ -63,6 +67,10 @@ struct State {
     gateway: Option<GatewayConfig>,
     clock: Clock,
     grants: Option<Box<dyn GrantLookup>>,
+    /// Where wake-ups go (see [`Relay::with_push`]).
+    push_gateway: Option<String>,
+    /// Wake ids to ping once the request that queued them is answered.
+    pending_wakes: Vec<String>,
 }
 
 /// A relay (and optional gateway) ready to serve.
@@ -89,6 +97,8 @@ impl Relay {
                 gateway,
                 clock,
                 grants: None,
+                push_gateway: None,
+                pending_wakes: Vec::new(),
             },
         })
     }
@@ -97,6 +107,16 @@ impl Relay {
     /// on chain through `grants`.
     pub fn with_grants(mut self, grants: Box<dyn GrantLookup>) -> Self {
         self.state.grants = Some(grants);
+        self
+    }
+
+    /// Ping `push_gateway` (`POST {push_gateway}/v1/wake`) each time a message
+    /// lands in a mailbox whose owner registered a wake id. The ping carries
+    /// that wake id and nothing else: no mailbox id, sequence number, size or
+    /// content. The push gateway alone maps wake ids to devices; see
+    /// `spec/inbox-wake.md`.
+    pub fn with_push(mut self, push_gateway: &str) -> Self {
+        self.state.push_gateway = Some(push_gateway.trim_end_matches('/').to_string());
         self
     }
 }
@@ -151,7 +171,12 @@ pub fn spawn(addr: &str, relay: Relay) -> std::io::Result<RunningRelay> {
                     .find(|h| h.field.equiv("Authorization"))
                     .map(|h| h.value.as_str().to_string());
                 let mut st = state.lock().expect("relay state lock");
-                st.handle(request.method(), request.url(), auth.as_deref(), &body)
+                let reply = st.handle(request.method(), request.url(), auth.as_deref(), &body);
+                let wakes = std::mem::take(&mut st.pending_wakes);
+                if let (Some(url), false) = (st.push_gateway.clone(), wakes.is_empty()) {
+                    std::thread::spawn(move || send_wakes(&url, &wakes));
+                }
+                reply
             };
             let response = Response::from_string(json)
                 .with_status_code(status)
@@ -168,6 +193,25 @@ pub fn spawn(addr: &str, relay: Relay) -> std::io::Result<RunningRelay> {
         server,
         thread: Some(thread),
     })
+}
+
+/// Best effort: a push gateway that is down or slow never affects delivery;
+/// the client still finds the mail on its next fetch.
+fn send_wakes(push_gateway: &str, wake_ids: &[String]) {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .into();
+    for wake_id in wake_ids {
+        let sent = agent
+            .post(&format!("{push_gateway}/v1/wake"))
+            .send_json(&WakeRegistration {
+                wake_id: wake_id.clone(),
+            });
+        if let Err(e) = sent {
+            eprintln!("nido-inbox-relay: wake-up not delivered: {e}");
+        }
+    }
 }
 
 fn error_json(msg: &str) -> String {
@@ -274,6 +318,8 @@ impl State {
             }
             (Method::Post, ["v1", "mailboxes", id, "ack"]) => self.ack(id, auth, body),
             (Method::Delete, ["v1", "mailboxes", id]) => self.delete_mailbox(id, auth),
+            (Method::Put, ["v1", "mailboxes", id, "wake"]) => self.set_wake(id, auth, Some(body)),
+            (Method::Delete, ["v1", "mailboxes", id, "wake"]) => self.set_wake(id, auth, None),
             (Method::Post, ["v1", "aliases"]) => self.create_alias(auth, body),
             (Method::Delete, ["v1", "aliases", local]) => self.revoke_alias(auth, local),
             (Method::Post, ["v1", "deliver"]) => {
@@ -332,6 +378,7 @@ impl State {
                 None => self.data.store.put(&id, &token, body.to_vec(), now)?,
             };
             self.save()?;
+            self.queue_wake(&id);
             Ok(seq)
         })();
         match result {
@@ -375,12 +422,59 @@ impl State {
             let id = MailboxId::from_hex(id)?;
             let token = bearer(auth)?;
             let deleted = self.data.store.delete_mailbox(&id, &token)?;
+            self.data.wake.remove(&id.to_hex());
             self.save()?;
             Ok(deleted)
         })();
         match result {
             Ok(deleted) => ok(200, &AckResponse { deleted }),
             Err(e) => err(e),
+        }
+    }
+
+    /// Register (`Some(body)`) or remove (`None`) the mailbox's wake id. Only
+    /// the mailbox's reader may: the read token is checked as for a fetch.
+    fn set_wake(&mut self, id: &str, auth: Option<&str>, body: Option<&[u8]>) -> Reply {
+        let result = (|| {
+            let id = MailboxId::from_hex(id)?;
+            let token = bearer(auth)?;
+            let now = self.now();
+            // A fetch past every sequence number: checks the read token and
+            // returns nothing.
+            self.data.store.fetch_since(&id, &token, u64::MAX, now)?;
+            match body {
+                Some(body) => {
+                    let req: WakeRegistration = serde_json::from_slice(body)
+                        .map_err(|_| Error::Malformed("request body"))?;
+                    if req.wake_id.len() != 64
+                        || !req
+                            .wake_id
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                    {
+                        return Err(Error::Malformed(
+                            "wake_id must be 64 lowercase hex characters",
+                        ));
+                    }
+                    self.data.wake.insert(id.to_hex(), req.wake_id);
+                }
+                None => {
+                    self.data.wake.remove(&id.to_hex());
+                }
+            }
+            self.save()
+        })();
+        match result {
+            Ok(()) => (200, "{}".into()),
+            Err(e) => err(e),
+        }
+    }
+
+    fn queue_wake(&mut self, id: &MailboxId) {
+        if self.push_gateway.is_some() {
+            if let Some(w) = self.data.wake.get(&id.to_hex()) {
+                self.pending_wakes.push(w.clone());
+            }
         }
     }
 
@@ -467,6 +561,7 @@ impl State {
                     let now = self.now();
                     let seq = self.data.store.put(&mailbox_id, &token, envelope, now)?;
                     self.save()?;
+                    self.queue_wake(&mailbox_id);
                     Ok(DeliverResponse {
                         outcome: "delivered".into(),
                         reason: None,

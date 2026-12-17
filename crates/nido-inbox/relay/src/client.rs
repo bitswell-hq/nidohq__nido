@@ -90,6 +90,32 @@ impl HttpMailbox {
         )
     }
 
+    /// Ask the relay to wake this device when mail lands in `id`: it will
+    /// ping its push gateway with `wake_id` (32 random bytes, hex; use a
+    /// different one per mailbox) and nothing else. Needs the read token.
+    pub fn register_wake(&self, id: &MailboxId, read_token: &Token, wake_id: &str) -> Result<()> {
+        let resp = self
+            .agent
+            .put(&self.mailbox_url(id, "/wake"))
+            .header("Authorization", &format!("Bearer {}", read_token.to_hex()))
+            .send_json(&WakeRegistration {
+                wake_id: wake_id.to_string(),
+            })
+            .map_err(transport)?;
+        read::<Empty>(resp).map(|_| ())
+    }
+
+    /// Stop wake-ups for `id`.
+    pub fn unregister_wake(&self, id: &MailboxId, read_token: &Token) -> Result<()> {
+        let resp = self
+            .agent
+            .delete(&self.mailbox_url(id, "/wake"))
+            .header("Authorization", &format!("Bearer {}", read_token.to_hex()))
+            .call()
+            .map_err(transport)?;
+        read::<Empty>(resp).map(|_| ())
+    }
+
     fn mailbox_url(&self, id: &MailboxId, rest: &str) -> String {
         format!("{}/v1/mailboxes/{}{rest}", self.base, id.to_hex())
     }
