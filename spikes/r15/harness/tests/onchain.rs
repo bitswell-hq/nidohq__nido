@@ -65,3 +65,23 @@ fn tampered_proof_is_rejected() {
         }
     })
 }
+
+#[test]
+fn wide_trace_verifies_and_rejects_a_wrong_value() {
+    use r15_harness::{call_wide, prove_wide};
+    let w = wasm();
+    let p = prove_wide(LVL, 8, 0, 1, 8);
+    assert_eq!(
+        call_wide(&w, &p.bytes, LEVEL, 8, 0, 1, p.x).accepted,
+        Ok(true)
+    );
+    assert_ne!(
+        call_wide(&w, &p.bytes, LEVEL, 8, 0, 1, p.x + 1).accepted,
+        Ok(true)
+    );
+    // The width is part of the statement: the same proof at another width fails.
+    assert_ne!(
+        call_wide(&w, &p.bytes, LEVEL, 9, 0, 1, p.x).accepted,
+        Ok(true)
+    );
+}

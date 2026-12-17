@@ -66,4 +66,31 @@ impl StarkVerifier {
         let config = stark::sha_config(level, HostSha256);
         p3_uni_stark::verify(&config, &stark::FibonacciAir, &proof, &pis).is_ok()
     }
+
+    /// As [`Self::verify_fib_sha`], for a trace of `lanes` Fibonacci column
+    /// pairs (width `2 * lanes`, at most 512 lanes).
+    #[cfg(feature = "width-probe")]
+    pub fn verify_wide_sha(
+        _env: Env,
+        proof: Bytes,
+        level: u32,
+        lanes: u32,
+        a: u32,
+        b: u32,
+        x: u32,
+    ) -> bool {
+        let (Some(level), 1..=512) = (stark::Level::from_u32(level), lanes) else {
+            return false;
+        };
+        let Ok(proof) = postcard::from_bytes::<stark::ShaProof<HostSha256>>(&proof.to_alloc_vec())
+        else {
+            return false;
+        };
+        let air = stark::WideFibAir {
+            lanes: lanes as usize,
+        };
+        let pis = public_values(a, b, x);
+        let config = stark::sha_config(level, HostSha256);
+        p3_uni_stark::verify(&config, &air, &proof, &pis).is_ok()
+    }
 }

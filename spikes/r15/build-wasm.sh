@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the verifier contract's wasm variants and print their sizes.
 #
-#   full      Poseidon2 + SHA-256 entry points, stable toolchain (the tests use it)
+#   full      every entry point (Poseidon2, SHA-256, wide trace), stable (the tests use it)
 #   sha       SHA-256 entry point only, stable toolchain
 #   sha-min   SHA-256 only, nightly build-std with immediate-abort panics
 #

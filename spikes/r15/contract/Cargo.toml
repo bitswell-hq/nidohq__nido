@@ -24,7 +24,9 @@ p3-uni-stark.workspace = true
 postcard.workspace = true
 
 [features]
-default = ["poseidon2"]
-# The Poseidon2 entry point. Off, the contract is the SHA-256 verifier only,
-# which is the build that fits Soroban's contract size limit.
+default = ["poseidon2", "width-probe"]
+# The Poseidon2 entry point.
 poseidon2 = []
+# The wide-trace entry point, for measuring cost against trace width.
+# With both off, the contract is the one-statement SHA-256 verifier.
+width-probe = []

@@ -5,7 +5,9 @@ use std::time::Instant;
 use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_sha256::Sha256;
-use r15_stark_verifier::stark::{config, sha_config, FibonacciAir, Level, Proof, ShaProof, Val};
+use r15_stark_verifier::stark::{
+    config, sha_config, FibonacciAir, Level, Proof, ShaProof, Val, WideFibAir,
+};
 use soroban_env_host::InvocationResourceLimits;
 use soroban_sdk::{
     testutils::{cost_estimate::NetworkInvocationResourceLimits, EnvTestConfig},
@@ -41,6 +43,60 @@ pub struct Proved {
     pub bytes: Vec<u8>,
     pub x: u32,
     pub prove_ms: f64,
+}
+
+/// `lanes` Fibonacci column pairs, lane i starting (a + i, b + i), and lane
+/// 0's last term.
+pub fn wide_trace(lanes: usize, a: u32, b: u32, log_n: usize) -> (RowMajorMatrix<Val>, u32) {
+    let n = 1usize << log_n;
+    let w = 2 * lanes;
+    let mut v = vec![Val::ZERO; w * n];
+    for l in 0..lanes {
+        let (mut x, mut y) = (Val::from_u32(a + l as u32), Val::from_u32(b + l as u32));
+        for r in 0..n {
+            v[r * w + 2 * l] = x;
+            v[r * w + 2 * l + 1] = y;
+            let z = x + y;
+            x = y;
+            y = z;
+        }
+    }
+    let last = {
+        use p3_field::PrimeField32;
+        v[(n - 1) * w + 1].as_canonical_u32()
+    };
+    (RowMajorMatrix::new(v, w), last)
+}
+
+/// A SHA-256 proof for [`WideFibAir`].
+pub fn prove_wide(level: Level, lanes: usize, a: u32, b: u32, log_n: usize) -> Proved {
+    let (trace, x) = wide_trace(lanes, a, b, log_n);
+    let pis = [Val::from_u32(a), Val::from_u32(b), Val::from_u32(x)];
+    let air = WideFibAir { lanes };
+    let t = Instant::now();
+    let proof: ShaProof<Sha256> =
+        p3_uni_stark::prove(&sha_config(level, Sha256), &air, trace, &pis)
+            .expect("honest trace proves");
+    Proved {
+        bytes: postcard::to_allocvec(&proof).expect("serialise"),
+        x,
+        prove_ms: t.elapsed().as_secs_f64() * 1e3,
+    }
+}
+
+/// Call `verify_wide_sha` in the host.
+pub fn call_wide(
+    wasm: &[u8],
+    proof: &[u8],
+    level: u32,
+    lanes: u32,
+    a: u32,
+    b: u32,
+    x: u32,
+) -> Metered {
+    call_entry(wasm, "verify_wide_sha", |env| {
+        (Bytes::from_slice(env, proof), level, lanes, a, b, x).into_val(env)
+    })
 }
 
 /// Which hash commits the trace and drives Fiat-Shamir.
@@ -129,6 +185,16 @@ pub fn call_wasm(
     b: u32,
     x: u32,
 ) -> Metered {
+    call_entry(wasm, kind.entry(), |env| {
+        (Bytes::from_slice(env, proof), level, a, b, x).into_val(env)
+    })
+}
+
+fn call_entry(
+    wasm: &[u8],
+    entry: &str,
+    args: impl FnOnce(&Env) -> soroban_sdk::Vec<soroban_sdk::Val>,
+) -> Metered {
     let env = Env::new_with_config(EnvTestConfig {
         capture_snapshot_at_drop: false,
     });
@@ -140,12 +206,11 @@ pub fn call_wasm(
     let id = env.register(wasm, ());
     let upload_cpu_instructions = env.cost_estimate().budget().cpu_instruction_cost();
     let upload_memory_bytes = env.cost_estimate().budget().memory_bytes_cost();
-    let proof = Bytes::from_slice(&env, proof);
-    let args = (proof, level, a, b, x).into_val(&env);
+    let args = args(&env);
     env.cost_estimate().budget().reset_unlimited();
     let accepted = match env.try_invoke_contract::<bool, soroban_sdk::Error>(
         &id,
-        &Symbol::new(&env, kind.entry()),
+        &Symbol::new(&env, entry),
         args,
     ) {
         Ok(Ok(v)) => Ok(v),

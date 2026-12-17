@@ -160,3 +160,46 @@ impl<AB: AirBuilder> Air<AB> for FibonacciAir {
         builder.when_last_row().assert_eq(l1, x);
     }
 }
+
+/// `lanes` independent Fibonacci column pairs: the same degree-2
+/// constraints as [`FibonacciAir`], at width `2 * lanes`. Lane 0 carries
+/// the public values; the others exist to measure how verification cost
+/// grows with trace width.
+pub struct WideFibAir {
+    pub lanes: usize,
+}
+
+impl<F> BaseAir<F> for WideFibAir {
+    fn width(&self) -> usize {
+        2 * self.lanes
+    }
+    fn num_public_values(&self) -> usize {
+        3
+    }
+    fn max_constraint_degree(&self) -> Option<usize> {
+        Some(2)
+    }
+}
+
+impl<AB: AirBuilder> Air<AB> for WideFibAir {
+    fn eval(&self, builder: &mut AB) {
+        let main = builder.main();
+        let pis = builder.public_values();
+        let (a, b, x) = (pis[0], pis[1], pis[2]);
+        let local = main.current_slice();
+        let next = main.next_slice();
+
+        let mut first = builder.when_first_row();
+        first.assert_eq(local[0], a);
+        first.assert_eq(local[1], b);
+        builder.when_last_row().assert_eq(local[1], x);
+
+        let mut t = builder.when_transition();
+        for l in 0..self.lanes {
+            let (l0, l1) = (local[2 * l], local[2 * l + 1]);
+            let (n0, n1) = (next[2 * l], next[2 * l + 1]);
+            t.assert_eq(l1, n0);
+            t.assert_eq(l0 + l1, n1);
+        }
+    }
+}
