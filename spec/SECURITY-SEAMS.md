@@ -1,0 +1,56 @@
+# Security seams: the encrypted alias inbox
+
+Every place where this repository's own code, rather than a reviewed library,
+decides how cryptography is used. A focused review starts here. Code lives in
+`crates/nido-inbox/` (Rust) and `infra/inbox-gateway/` (the Cloudflare Worker).
+
+Libraries: `hpke` 0.15 (RFC 9180), `chacha20poly1305` 0.11, `hkdf` 0.13,
+`hmac` 0.13, `sha2` 0.11, `subtle` 2.6, `rand` 0.10 (ChaCha20), `getrandom`
+0.4. Nothing is hand-rolled; the seams below are how those calls are wired.
+
+| # | Seam | Where | What to check |
+|---|------|-------|---------------|
+| 1 | PRF secret → wrapping key | `core/src/keys.rs` `wrapping_key` | HKDF-SHA256, salt `nido-inbox/v1`, info `nido-inbox/v1/root-wrap/passkey`. The PRF secret is never used as a key directly and never derives anything but this wrapping key. |
+| 2 | Wrap and unwrap of the root key | `keys.rs` `wrap_one` / `unwrap_one` | XChaCha20-Poly1305, 192-bit random nonce per wrap, AAD names the path (`.../passkey` or `.../recovery`) so one copy cannot be presented as the other. Wrong secret → `Error::Decrypt`, no partial output. |
+| 3 | Recovery path | `keys.rs` `AeadCustody::recover` | The recovery key is 256 random bits shown as 64 hex characters, so HKDF (not a password hash) is adequate. Every extra unwrap path is another way in; later paths (guardians) must be at least this strong. |
+| 4 | Derivation from the root | `core/src/derive.rs` | HKDF-SHA256 with a distinct info label per key: `alias-hpke`, `mailbox-read`, `state`. The alias key and read token take the 32-byte random mailbox id as context. |
+| 5 | Alias key pair | `derive.rs` `alias_keypair` → `seal.rs` `HpkeSealer::derive_keypair` | RFC 9180 `DeriveKeyPair` on 32 bytes of HKDF output. |
+| 6 | Sealing inbound mail | `core/src/seal.rs` | HPKE base mode, DHKEM(X25519)/HKDF-SHA256/ChaCha20-Poly1305, info `nido-inbox/v1/mail`, AAD = the normalised alias address. Envelope `NIB1 ‖ enc ‖ ct`. |
+| 7 | Randomness | `core/src/rng.rs` | Native: 32 bytes from `getrandom` seed a ChaCha20 RNG per process. Worker: 32 bytes from `crypto.getRandomValues` per message seed it inside wasm. A reused seed would reuse the HPKE ephemeral key; the Worker draws a fresh seed for every call. |
+| 8 | Mailbox ids and tokens | `core/src/mailbox.rs` | 32 random bytes each. The relay stores SHA-256 of tokens and compares in constant time (`subtle`). The read token is derived from the root (seam 4); the gateway's write token is seam 9. |
+| 9 | Gateway write tokens | `core/src/gateway.rs` `mailbox_write_token` | HMAC-SHA256(gateway secret, `nido-inbox/v1/gateway-write` ‖ mailbox id). The routing table holds no tokens; a leaked table cannot write. A leaked gateway secret can write to every gateway-fed mailbox (not read). |
+| 10 | Local state | `core/src/state.rs` | The alias list is sealed with XChaCha20-Poly1305 under the root-derived state key; random nonce per save. |
+| 11 | Gateway plaintext lifetime | `core/src/gateway.rs` `process`, the Worker's `email` handler | The raw message exists only in the Worker's memory for the one call; it is not logged, stored or forwarded. Logs carry the alias's local part and the outcome only. |
+| 12 | Revocation races | routing table (Durable Object in the Worker) | Revoke marks the route revoked in one storage write; a message already past lookup when revoke lands is still delivered (sealed). Revoked aliases are never reissued. |
+| 13 | Test stand-ins | `keys.rs` `TestPrf`, `grant.rs` `MockGrantChecker` | Behind the `test-stand-ins` feature, off by default; `lib.rs` refuses to compile it without `debug_assertions`. The test PRF's label is public: anything under it is readable by anyone. |
+
+Open items are tracked in `REPORT.md`.
+
+## Design limits of this version
+
+Choices made so the first version could ship end to end. Each is a known
+limit, not an oversight. The fix is named where the design has one.
+
+| Limit | What it means | Where it goes |
+|---|---|---|
+| One admin credential on the gateway | Creating and revoking aliases is checked against one shared bearer credential (`ADMIN_TOKEN`), not against the user's account. Whoever holds it can create or revoke any alias. | A Perch grant per account and action (the `GrantChecker` seam). |
+| One gateway key for all mailboxes | The gateway derives every mailbox's write token from one secret, so it can deliver to any mailbox it routes. That is the gateway's job, but the credential is not per sender. | Per-sender revocable grants for mailbox writes. |
+| Bearer tokens | Read and write tokens travel in `Authorization` headers. A captured request can be replayed until the token changes. | Per-mailbox signing keys (spike r9 notes SimpleX's approach). |
+| One id per mailbox | The relay uses the same mailbox id for writers and the reader, so its logs can pair them. | Separate send and receive ids per mailbox (r9). |
+| Message sizes are visible | Envelopes are not padded, so the relay learns each message's length. | Size buckets. |
+| Alias space | Random aliases come from about 369,000 combinations, and a delivered message answers differently from a bounce, so active aliases can be probed. | A larger space; rate limits on the mail and HTTP paths. |
+| No rate limits | Neither the Worker's HTTP API nor its mail path limits requests per client. | Cloudflare rate limiting in front of the Worker. |
+| The gateway reads mail | Each message is readable by the gateway for one call before it is sealed (seam 11). | Inherent while mail arrives as plain SMTP; the user's record names the gateway they trust. |
+
+Messaging ([#166](https://github.com/bitswell-hq/nidohq__nido/pull/166),
+[#171](https://github.com/bitswell-hq/nidohq__nido/pull/171),
+[#173](https://github.com/bitswell-hq/nidohq__nido/pull/173)) adds these:
+
+| Limit | What it means |
+|---|---|
+| Read receipts | A receipt tells the sender when a message was read. |
+| Cooperative deletes | Deleting a sent message and disappearing messages rely on the other side's software honouring the request. A modified client can keep everything. |
+| Linking a new device | When a contact has several devices, only one of them is linked to a new device of yours. |
+| Device-link gap | Messages that arrive after the history archive is made and before the new device connects to each contact are not on the new device. |
+| Attachment blobs | A blob stays on the relay until its sender deletes it or 45-day retention removes it. The relay sees each blob's size and when it is fetched. |
+| Bearer read tokens for archives and attachments | Anyone holding an archive's or an attachment's read token can fetch it until it is deleted. |
