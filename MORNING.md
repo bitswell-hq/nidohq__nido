@@ -23,6 +23,7 @@ command below has already run once tonight against a stand-in.
 | 09:05 | [8. Send a real test mail](#8-send-a-real-test-mail-0905) | `step8` |
 | 09:10 | [9. Confirm the sealed blob](#9-confirm-the-sealed-blob-0910) | `step9` |
 | 09:15 | [10. Rehearse the demo](#10-rehearse-the-demo-0915) | `step10`: live script, passkey unlock, test-key unlock, offline backup |
+| 09:35 | [10b. Optional final act: Sign in with Nido](#10b-optional-final-act-sign-in-with-nido-0935) | `step10b`: the whole act in headless Chromium, then `--serve` |
 | 09:45 | Buffer | |
 | after | [11. Teardown](#11-teardown-after-the-meeting) | `step11` and `scripts/test-cloudflare-teardown.sh` |
 
@@ -260,6 +261,50 @@ output yet, so use the test key for the meeting.
 - **Proved by:** `step10`: the live script against the stand-in Worker, the
   passkey unlock (and a different PRF output failing to open it), the test-key
   run, and the offline backup.
+
+## 10b. Optional final act: Sign in with Nido (09:35)
+
+The meeting's closer, if there is time: a made-up app, Demo Notes, signs in
+with Nido. The user taps a passkey, the app gets a private user id and a hidden
+alias, and its welcome email lands sealed in the inbox. Revoking the app
+switches the alias off. Everything runs on this Mac: the provider and the
+gateway Worker under `wrangler dev`, Demo Notes on localhost. Nothing touches
+the deployed Worker or Cloudflare.
+
+```sh
+(cd infra/signin-provider && npm ci) && (cd examples/demo-notes && npm ci)   # once
+node infra/signin-provider/e2e/run.mjs --serve
+```
+
+It builds what it needs and then prints `Running.` with three URLs and the
+command that reads the inbox. Use Chrome, so the passkey is a real Touch ID
+passkey on `localhost`, made just for this:
+
+1. **Create a Nido account** at the printed `/register` URL: any name; for
+   alias keys, paste the contents of the printed `pool.json`.
+2. **Open Demo Notes** (port 13000) and press **Sign in with Nido**. On the
+   consent page, the hidden alias is preselected: accept. Demo Notes shows
+   "Signed in with Nido as" an alias address, its own user id for you, and the
+   welcome email's outcome.
+3. **The welcome email arrived sealed:** run the printed `nido-signin-device
+   ... inbox` command. Each message shows `sealed_bytes` (what the relay
+   stored), `"sealed_has_plaintext": false` (the stored blob holds neither
+   subject nor body), then the opened `subject` and `body`.
+4. **Revoke** Demo Notes on the printed `/account` page. Back in Demo Notes,
+   **Check access with Nido** is refused, and **Email me my notes** bounces
+   (`5.1.1`, like any unknown address).
+
+The provider's pages show a **TEST KEYS** banner: the signing key and the
+grant checks are stand-ins. Say so in the room.
+
+- **Success:** each of the four beats as above. Stop with Ctrl-C.
+- **Undo:** Ctrl-C stops everything; its state is in temporary directories.
+- **If it will not start:** skip the act. The scripted run
+  (`node infra/signin-provider/e2e/run.mjs --artifacts <dir>`) leaves
+  screenshots of every beat in `<dir>` to show instead.
+- **Proved by:** `step10b`: the same flow end to end in headless Chromium
+  with a virtual passkey (19 checks), then `--serve` started and its three
+  pages answering.
 
 ## 11. Teardown (after the meeting)
 
