@@ -32,6 +32,10 @@ struct Args {
     /// File holding the admin token (hex) for alias changes and replays.
     #[arg(long)]
     admin_token_file: Option<PathBuf>,
+    /// Push gateway to ping (`POST <url>/v1/wake`, wake id only) when mail
+    /// lands in a mailbox that registered a wake id.
+    #[arg(long)]
+    push_gateway: Option<String>,
 }
 
 fn main() {
@@ -45,6 +49,10 @@ fn main() {
         eprintln!("nido-inbox-relay: {e}");
         std::process::exit(1);
     });
+    let relay = match &args.push_gateway {
+        Some(url) => relay.with_push(url),
+        None => relay,
+    };
     let running = spawn(&args.listen, relay).unwrap_or_else(|e| {
         eprintln!("nido-inbox-relay: cannot listen on {}: {e}", args.listen);
         std::process::exit(1);

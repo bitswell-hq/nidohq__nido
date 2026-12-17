@@ -76,3 +76,11 @@ pub struct Health {
 pub struct ErrorBody {
     pub error: String,
 }
+
+/// `PUT /v1/mailboxes/{id}/wake` body, and the whole body of a wake-up the
+/// relay sends to the push gateway (`POST /v1/wake`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WakeRegistration {
+    /// 32 random bytes, hex, chosen by the client per mailbox.
+    pub wake_id: String,
+}
