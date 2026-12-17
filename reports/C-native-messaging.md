@@ -41,3 +41,32 @@
   message carries the sender's Curve25519 identity key in the clear, and every
   message is a pre-key message until the first reply. Hence the extra
   per-mailbox seal.
+
+## Step 2: CLI messaging and `scripts/e2e-messaging.sh`
+
+### Working
+
+- `nido-inbox msg card | add | name | send | read | contacts | history | remove | whoami`;
+  the messaging state sits next to the inbox in `<home>/messaging.sealed`,
+  sealed under `messaging_state_key(root)`, so it unlocks like the inbox.
+  `nido-inbox msg card --qr` also draws the card as a terminal QR code.
+- The two-process offline scenario, no human input: relay on a random port,
+  Alice and Bob with separate homes; card, hello, single-use card refused for a
+  third peer; Bob offline while Alice sends three, then all three in order; the
+  reverse; relay and both peers restarted and still talking; both state files
+  sealed; Bob removes Alice, her send exits non-zero with "mailbox is gone",
+  nothing reaches Bob, and her contact list shows the cut-off.
+  `scripts/e2e-messaging.sh` (log in `$NIDO_E2E_LOG_DIR/run-<timestamp>.log`)
+- The relay check decodes every stored blob and searches the bytes for the
+  message text and both names, not the base64.
+
+### Could work
+
+- `msg read --watch N` polls every N seconds for a live two-terminal demo; a
+  push-style wake-up is the notifications rung.
+- Messages to a cut-off contact are kept in history marked "not delivered";
+  there is no retry queue for a relay that is merely down.
+
+### Dead ends
+
+- None in this step.

@@ -9,6 +9,10 @@ pub enum Error {
     Session(String),
     /// Text that is not a contact card.
     BadCard(&'static str),
+    /// The card was already answered, or its maker withdrew it.
+    CardUsed,
+    /// A contact name that is empty, too long, or has control characters.
+    BadName,
     /// No contact by this name.
     UnknownContact(String),
     /// A contact by this name already exists.
@@ -33,6 +37,11 @@ impl fmt::Display for Error {
             Error::Core(e) => write!(f, "{e}"),
             Error::Session(e) => write!(f, "session: {e}"),
             Error::BadCard(why) => write!(f, "not a contact card: {why}"),
+            Error::BadName => write!(
+                f,
+                "a contact name is 1 to 64 characters, no control characters"
+            ),
+            Error::CardUsed => write!(f, "this card was already used or withdrawn"),
             Error::UnknownContact(n) => write!(f, "no contact named {n}"),
             Error::DuplicateContact(n) => write!(f, "a contact named {n} already exists"),
             Error::CutOff(n) => write!(
