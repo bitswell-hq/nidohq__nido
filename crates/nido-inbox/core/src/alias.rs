@@ -152,7 +152,7 @@ pub trait RouteTable {
     fn revoke(&mut self, local: &str) -> Result<()>;
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct MemoryRouteTable {
     routes: HashMap<String, Route>,
 }

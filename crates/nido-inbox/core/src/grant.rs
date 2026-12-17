@@ -11,8 +11,15 @@ use crate::Result;
 /// An action on the gateway's routing table.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InboxAction {
-    CreateAlias { local: String },
-    RevokeAlias { local: String },
+    CreateAlias {
+        local: String,
+    },
+    RevokeAlias {
+        local: String,
+    },
+    /// Hand a raw message to the gateway outside SMTP (a replayed message
+    /// for a live check).
+    ReplayMail,
 }
 
 pub trait GrantChecker {
