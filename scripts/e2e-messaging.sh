@@ -1,0 +1,185 @@
+#!/usr/bin/env bash
+# Two CLI peers message each other through a local relay, no human input.
+#
+#   1. Alice and Bob each get an inbox (separate homes, labelled test key).
+#   2. Bob makes a card; Alice imports it; Bob reads the hello.
+#   3. Bob is offline; Alice sends three; Bob comes back and gets all three in
+#      order. Then the reverse.
+#   4. Both peers and the relay restart; the pickled sessions carry on.
+#   5. Bob cuts Alice off; her next message is refused and nothing arrives.
+#
+# Each peer runs only for the length of one command, so "offline" is real:
+# no process of Bob's exists while Alice sends. Every step is logged to
+# $NIDO_E2E_LOG_DIR/run-<timestamp>.log (default: a new temporary directory).
+#
+# Usage: scripts/e2e-messaging.sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+CRATES="$ROOT/crates/nido-inbox"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/nido-e2e-msg.XXXXXX")"
+LOG_DIR="${NIDO_E2E_LOG_DIR:-$WORK}"
+mkdir -p "$LOG_DIR"
+LOG="$LOG_DIR/run-$(date +%Y%m%dT%H%M%S).log"
+RELAY_PID=""
+
+cleanup() {
+  [[ -n "$RELAY_PID" ]] && kill "$RELAY_PID" 2>/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+log() { printf '%s\n' "$*" | tee -a "$LOG"; }
+note() { printf '%s\n' "$*" >>"$LOG"; printf '%s\n' "$*" >&2; }
+step() { log ""; log "== $*"; }
+fail() {
+  log "FAIL: $*"
+  exit 1
+}
+
+log "e2e-messaging: building (debug, test-stand-ins)"
+(cd "$CRATES" && cargo build -q -p nido-inbox-relay -p nido-inbox-cli --features nido-inbox-cli/test-stand-ins) 2>&1 | tee -a "$LOG"
+BIN="$CRATES/target/debug"
+
+start_relay() { # [port]
+  local listen="127.0.0.1:${1:-0}"
+  "$BIN/nido-inbox-relay" --listen "$listen" --state-file "$WORK/relay.json" >"$WORK/relay.out" 2>&1 &
+  RELAY_PID=$!
+  for _ in $(seq 1 50); do
+    if grep -q 'listening on' "$WORK/relay.out" 2>/dev/null; then
+      RELAY_URL="$(sed -n 's/.*listening on //p' "$WORK/relay.out" | head -1)"
+      return 0
+    fi
+    sleep 0.1
+  done
+  fail "relay did not start: $(cat "$WORK/relay.out")"
+}
+
+stop_relay() {
+  kill "$RELAY_PID" 2>/dev/null || true
+  wait "$RELAY_PID" 2>/dev/null || true
+  RELAY_PID=""
+}
+
+peer() { # who args... -- one short-lived process, as if the app opened and closed
+  local who="$1"
+  shift
+  local out status=0
+  out="$("$BIN/nido-inbox" --home "$WORK/$who" "$@" 2>>"$WORK/$who.stderr")" || status=$?
+  note "[$who] \$ nido-inbox $*"
+  [[ -n "$out" ]] && note "$(printf '%s\n' "$out" | sed 's/^/    /')"
+  [[ $status -eq 0 ]] || note "    (exit $status: $(tail -1 "$WORK/$who.stderr"))"
+  printf '%s\n' "$out"
+  return $status
+}
+
+expect_lines() { # actual expected... : the [contact] lines, in order
+  local actual="$1"
+  shift
+  local got
+  got="$(printf '%s\n' "$actual" | grep '^\[' || true)"
+  local want
+  want="$(printf '%s\n' "$@")"
+  [[ "$got" == "$want" ]] || fail "expected, in order:
+$want
+got:
+$got"
+  if [[ $# -eq 0 ]]; then log "ok: nothing new"; else log "ok: $# message(s), in order"; fi
+}
+
+relay_holds() { # needle: prints yes or no: does any blob the relay stores contain it?
+  python3 -I -c '
+import base64, json, sys
+state, needle = json.load(open(sys.argv[1])), sys.argv[2].encode()
+blobs = [
+    base64.b64decode(m["blob"])
+    for box in state["store"]["mailboxes"].values()
+    for m in box["messages"].values()
+]
+print("yes" if any(needle in b for b in blobs) else "no")
+' "$WORK/relay.json" "$1"
+}
+
+relay_blob_count() {
+  python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))
+print(sum(len(b["messages"]) for b in s["store"]["mailboxes"].values()))
+' "$WORK/relay.json"
+}
+
+step "relay and two inboxes"
+start_relay
+log "relay at $RELAY_URL"
+for who in alice bob; do
+  peer "$who" init --gateway "$RELAY_URL" --test-key --recovery-key-out "$WORK/$who.recovery" >/dev/null
+done
+peer alice msg name Alice >/dev/null
+
+step "first contact: Bob's card, Alice's hello"
+peer bob msg card --out "$WORK/bob.card" >/dev/null
+peer alice msg add "@$WORK/bob.card" --name bob >/dev/null
+out="$(peer bob msg read)"
+grep -q '^new contact: Alice$' <<<"$out" || fail "Bob did not get Alice's hello: $out"
+log "ok: Bob sees Alice as a contact"
+if peer carol init --gateway "$RELAY_URL" --test-key --recovery-key-out "$WORK/carol.recovery" >/dev/null &&
+  peer carol msg add "@$WORK/bob.card" --name bob >/dev/null 2>&1; then
+  fail "a used card was accepted twice"
+fi
+log "ok: the card is single-use"
+
+step "Bob offline; Alice sends three"
+for t in "one" "two" "three"; do
+  peer alice msg send bob "$t" >/dev/null
+done
+[[ "$(relay_blob_count)" == 3 ]] || fail "expected 3 blobs waiting on the relay, found $(relay_blob_count)"
+for secret in one two three Alice bob; do
+  [[ "$(relay_holds "$secret")" == no ]] || fail "a relay blob contains $secret (or the check failed)"
+done
+log "ok: the relay holds 3 sealed blobs and none contains a name or the text"
+
+step "Bob comes back"
+out="$(peer bob msg read)"
+expect_lines "$out" "[Alice] one" "[Alice] two" "[Alice] three"
+out="$(peer bob msg read)"
+expect_lines "$out"
+
+step "the reverse: Alice offline; Bob sends three"
+for t in "four" "five" "six"; do
+  peer bob msg send Alice "$t" >/dev/null
+done
+out="$(peer alice msg read)"
+expect_lines "$out" "[bob] four" "[bob] five" "[bob] six"
+
+step "restart everything: relay and both peers"
+peer alice msg send bob "sent before the restart" >/dev/null
+stop_relay
+port="${RELAY_URL##*:}"
+start_relay "$port"
+log "relay restarted at $RELAY_URL"
+out="$(peer bob msg read)"
+expect_lines "$out" "[Alice] sent before the restart"
+peer bob msg send Alice "after the restart" >/dev/null
+out="$(peer alice msg read)"
+expect_lines "$out" "[bob] after the restart"
+for who in alice bob; do
+  for secret in Alice "after the restart" "sent before"; do
+    ! grep -q -- "$secret" "$WORK/$who/messaging.sealed" || fail "$who's state holds $secret"
+  done
+done
+log "ok: sessions survived; both state files are sealed"
+
+step "Bob cuts Alice off"
+peer bob msg remove Alice >/dev/null
+if peer alice msg send bob "are you there?" >/dev/null; then
+  fail "a message to a removed contact was accepted"
+fi
+grep -q "mailbox is gone" "$WORK/alice.stderr" || fail "Alice was not told why"
+log "ok: Alice's send is refused: $(grep 'mailbox is gone' "$WORK/alice.stderr" | tail -1)"
+out="$(peer bob msg read)"
+expect_lines "$out"
+out="$(peer alice msg contacts)"
+grep -q 'removed you' <<<"$out" || fail "Alice's contact list does not show the cut-off"
+
+step "PASS"
+log "log: $LOG"
