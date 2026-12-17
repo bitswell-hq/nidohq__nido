@@ -20,6 +20,7 @@ A mailbox is 32 random bytes. The relay stores `SHA-256(read token)` and
 | `POST /v1/mailboxes/{id}/messages` | `Bearer <write token>` | the sealed blob (≤ 2 MiB) | 201 `{"seq": n}` |
 | `GET /v1/mailboxes/{id}/messages?since=n` | `Bearer <read token>` | | 200 `{"messages": [{"seq", "received_at", "blob"}]}`, every message with `seq > n`, in order |
 | `POST /v1/mailboxes/{id}/ack` | `Bearer <read token>` | `{"up_to": n}` | 200 `{"deleted": k}`: messages with `seq ≤ n` are deleted |
+| `DELETE /v1/mailboxes/{id}` | `Bearer <read token>` | | 200 `{"deleted": k}`: the mailbox and its `k` messages are gone; later writes get 404 |
 | `GET /health` | none | | 200 `{"ok": true, "service", "mail_domain"?}` |
 
 Sequence numbers start at 1 and never repeat within a mailbox. A message never

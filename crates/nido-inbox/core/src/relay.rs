@@ -37,6 +37,9 @@ pub trait RelayStore {
         now: u64,
     ) -> Result<Vec<StoredMessage>>;
     fn ack(&mut self, id: &MailboxId, read: &Token, up_to: u64, now: u64) -> Result<usize>;
+    /// Delete the mailbox and every message in it, so its id and write token
+    /// stop working. Returns how many messages were dropped.
+    fn delete_mailbox(&mut self, id: &MailboxId, read: &Token) -> Result<usize>;
     /// Drop every message older than [`RETENTION_SECS`]; returns how many.
     fn sweep(&mut self, now: u64) -> usize;
 }
@@ -168,6 +171,13 @@ impl RelayStore for MemoryRelayStore {
         Ok(removed)
     }
 
+    fn delete_mailbox(&mut self, id: &MailboxId, read: &Token) -> Result<usize> {
+        if !self.mailbox(id)?.read.matches(read) {
+            return Err(Error::Unauthorized);
+        }
+        Ok(self.mailboxes.remove(id).map_or(0, |m| m.messages.len()))
+    }
+
     fn sweep(&mut self, now: u64) -> usize {
         self.mailboxes.values_mut().map(|m| m.expire(now)).sum()
     }
@@ -285,6 +295,22 @@ mod tests {
         assert_eq!(at_45[0].blob, b"new");
         assert_eq!(f.store.sweep(86 * day), 1);
         assert_eq!(f.store.all_blobs().count(), 0);
+    }
+
+    #[test]
+    fn deleting_a_mailbox_needs_the_read_token_and_stops_delivery() {
+        let mut f = fixture();
+        f.store.put(&f.id, &f.write, b"x".to_vec(), 1).unwrap();
+        assert_eq!(
+            f.store.delete_mailbox(&f.id, &f.write),
+            Err(Error::Unauthorized)
+        );
+        assert_eq!(f.store.delete_mailbox(&f.id, &f.read), Ok(1));
+        assert_eq!(
+            f.store.put(&f.id, &f.write, b"y".to_vec(), 2),
+            Err(Error::NotFound)
+        );
+        assert_eq!(f.store.delete_mailbox(&f.id, &f.read), Err(Error::NotFound));
     }
 
     #[test]

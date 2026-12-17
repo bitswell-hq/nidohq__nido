@@ -76,6 +76,24 @@ fn put_fetch_since_ack_and_tokens_over_http() {
 }
 
 #[test]
+fn deleting_a_mailbox_over_http_stops_delivery() {
+    let (relay, _) = start(None);
+    let client = HttpMailbox::new(&relay.url);
+    let mut rng = rng_from_seed([3; 32]);
+    let id = MailboxId::generate(&mut rng);
+    let read = Token::generate(&mut rng);
+    let write = Token::generate(&mut rng);
+    client.create(&id, &read.hash(), &write.hash()).unwrap();
+    client.put(&id, &write, b"before").unwrap();
+
+    assert_eq!(client.delete(&id, &write), Err(Error::Unauthorized));
+    assert_eq!(client.delete(&id, &read).unwrap(), 1);
+    assert_eq!(client.put(&id, &write, b"after"), Err(Error::NotFound));
+    assert_eq!(client.fetch_since(&id, &read, 0), Err(Error::NotFound));
+    relay.stop();
+}
+
+#[test]
 fn gateway_mode_seals_ten_messages_and_bounces_a_revoked_alias() {
     let mut rng = rng_from_seed([2; 32]);
     let admin = Token::generate(&mut rng);

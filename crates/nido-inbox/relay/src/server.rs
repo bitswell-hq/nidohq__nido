@@ -260,6 +260,7 @@ impl State {
                 self.fetch(id, auth, since)
             }
             (Method::Post, ["v1", "mailboxes", id, "ack"]) => self.ack(id, auth, body),
+            (Method::Delete, ["v1", "mailboxes", id]) => self.delete_mailbox(id, auth),
             (Method::Post, ["v1", "aliases"]) => self.create_alias(auth, body),
             (Method::Delete, ["v1", "aliases", local]) => self.revoke_alias(auth, local),
             (Method::Post, ["v1", "deliver"]) => {
@@ -323,6 +324,20 @@ impl State {
                 serde_json::from_slice(body).map_err(|_| Error::Malformed("request body"))?;
             let now = self.now();
             let deleted = self.data.store.ack(&id, &token, req.up_to, now)?;
+            self.save()?;
+            Ok(deleted)
+        })();
+        match result {
+            Ok(deleted) => ok(200, &AckResponse { deleted }),
+            Err(e) => err(e),
+        }
+    }
+
+    fn delete_mailbox(&mut self, id: &str, auth: Option<&str>) -> Reply {
+        let result = (|| {
+            let id = MailboxId::from_hex(id)?;
+            let token = bearer(auth)?;
+            let deleted = self.data.store.delete_mailbox(&id, &token)?;
             self.save()?;
             Ok(deleted)
         })();
