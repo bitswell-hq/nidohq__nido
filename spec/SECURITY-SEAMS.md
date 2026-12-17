@@ -33,3 +33,32 @@ Libraries: `hpke` 0.15 (RFC 9180), `chacha20poly1305` 0.11, `hkdf` 0.13,
 | 20 | App revocation | `index.ts` `accountRevoke` | The grant is revoked before the alias, so refresh fails even if the gateway call fails; the alias revoke is idempotent and retried. ID tokens already issued stay valid until they expire (600 s). Mail already past the gateway's lookup is still delivered, sealed. |
 
 Open items are tracked in `REPORT.md`.
+
+## Design limits of this version
+
+Choices made so the first version could ship end to end. Each is a known
+limit, not an oversight. The fix is named where the design has one.
+
+| Limit | What it means | Where it goes |
+|---|---|---|
+| One admin credential on the gateway | Creating and revoking aliases is checked against one shared bearer credential (`ADMIN_TOKEN`), not against the user's account. Whoever holds it can create or revoke any alias. | A Perch grant per account and action (the `GrantChecker` seam). |
+| One gateway key for all mailboxes | The gateway derives every mailbox's write token from one secret, so it can deliver to any mailbox it routes. That is the gateway's job, but the credential is not per sender. | Per-sender revocable grants for mailbox writes. |
+| Bearer tokens | Read and write tokens travel in `Authorization` headers. A captured request can be replayed until the token changes. | Per-mailbox signing keys (spike r9 notes SimpleX's approach). |
+| One id per mailbox | The relay uses the same mailbox id for writers and the reader, so its logs can pair them. | Separate send and receive ids per mailbox (r9). |
+| Message sizes are visible | Envelopes are not padded, so the relay learns each message's length. | Size buckets. |
+| Alias space | Random aliases come from about 369,000 combinations, and a delivered message answers differently from a bounce, so active aliases can be probed. | A larger space; rate limits on the mail and HTTP paths. |
+| No rate limits | Neither the Worker's HTTP API nor its mail path limits requests per client. | Cloudflare rate limiting in front of the Worker. |
+| The gateway reads mail | Each message is readable by the gateway for one call before it is sealed (seam 11). | Inherent while mail arrives as plain SMTP; the user's record names the gateway they trust. |
+
+Messaging ([#166](https://github.com/bitswell-hq/nidohq__nido/pull/166),
+[#171](https://github.com/bitswell-hq/nidohq__nido/pull/171),
+[#173](https://github.com/bitswell-hq/nidohq__nido/pull/173)) adds these:
+
+| Limit | What it means |
+|---|---|
+| Read receipts | A receipt tells the sender when a message was read. |
+| Cooperative deletes | Deleting a sent message and disappearing messages rely on the other side's software honouring the request. A modified client can keep everything. |
+| Linking a new device | When a contact has several devices, only one of them is linked to a new device of yours. |
+| Device-link gap | Messages that arrive after the history archive is made and before the new device connects to each contact are not on the new device. |
+| Attachment blobs | A blob stays on the relay until its sender deletes it or 45-day retention removes it. The relay sees each blob's size and when it is fetched. |
+| Bearer read tokens for archives and attachments | Anyone holding an archive's or an attachment's read token can fetch it until it is deleted. |
