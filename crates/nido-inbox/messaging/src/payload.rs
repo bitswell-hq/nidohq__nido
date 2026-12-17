@@ -1,9 +1,31 @@
 //! What a session message carries, as JSON inside the session's encryption.
 //! Nothing here is ever visible to the relay.
+//!
+//! # Message schema, version 2
+//!
+//! Every conversation message is a [`Payload::Msg`] envelope:
+//!
+//! ```json
+//! {"t": "msg", "v": 2, "id": "<32 hex>", "sent_at": 1800000000,
+//!  "expires_in": 3600, "body": {"kind": "text", "text": "hi", "reply_to": "<id>"}}
+//! ```
+//!
+//! `id` is 16 random bytes chosen by the sender; replies, reactions, edits,
+//! deletes and receipts name their target by it. `expires_in` (seconds) is
+//! present when the conversation has disappearing messages on.
+//!
+//! Body kinds: `text`, `reaction`, `edit`, `delete`, `receipt`, `timer`. A
+//! receiver ignores a kind it does not know, and reads the fields it knows
+//! from an envelope with a higher `v`, so the schema can grow without
+//! breaking older clients. Version 1 (`{"t": "text", "text", "sent_at"}`,
+//! with no id) is still read.
 
 use serde::{Deserialize, Serialize};
 
 use crate::crypto::BoxKey;
+
+/// The message schema version this crate writes.
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// One end of a mailbox, handed to the peer in a hello.
 #[derive(Serialize, Deserialize)]
@@ -31,8 +53,102 @@ pub(crate) enum Payload {
         from_you: Grant,
         sent_at: u64,
     },
+    /// Schema version 1: plain text with no id.
+    Text { text: String, sent_at: u64 },
+    /// Schema version 2 and later.
+    Msg(Envelope),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Envelope {
+    pub v: u32,
+    pub id: String,
+    pub sent_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_in: Option<u64>,
+    pub body: Body,
+}
+
+/// A receipt for messages the contact sent: they reached the device, or
+/// were shown to its user. `Read` outranks `Delivered`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReceiptKind {
+    Delivered,
+    Read,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub(crate) enum Body {
     Text {
         text: String,
-        sent_at: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
     },
+    /// One reaction per person per message: a new one replaces the old,
+    /// `remove` takes it away.
+    Reaction {
+        target: String,
+        emoji: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
+    },
+    /// Replace the text of one of the sender's own messages.
+    Edit { target: String, text: String },
+    /// Delete one of the sender's own messages for everyone.
+    Delete { target: String },
+    Receipt {
+        receipt: ReceiptKind,
+        ids: Vec<String>,
+    },
+    /// Disappearing messages for this conversation: seconds, or off.
+    Timer {
+        #[serde(default)]
+        expires_in: Option<u64>,
+    },
+    /// A kind this version does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unknown_kinds_and_newer_versions_still_parse() {
+        let newer =
+            r#"{"t":"msg","v":9,"id":"ab","sent_at":1,"body":{"kind":"poll","q":"?"},"extra":1}"#;
+        let Payload::Msg(env) = serde_json::from_str(newer).unwrap() else {
+            panic!("not a msg")
+        };
+        assert_eq!(env.body, Body::Unknown);
+
+        let v1 = r#"{"t":"text","text":"hi","sent_at":5}"#;
+        assert!(matches!(
+            serde_json::from_str::<Payload>(v1).unwrap(),
+            Payload::Text { .. }
+        ));
+    }
+
+    #[test]
+    fn envelopes_round_trip() {
+        let env = Envelope {
+            v: SCHEMA_VERSION,
+            id: "00ff".into(),
+            sent_at: 7,
+            expires_in: Some(60),
+            body: Body::Text {
+                text: "hi".into(),
+                reply_to: Some("aa".into()),
+            },
+        };
+        let json = serde_json::to_string(&Payload::Msg(env.clone())).unwrap();
+        assert!(json.contains(r#""t":"msg""#) && json.contains(r#""kind":"text""#));
+        let Payload::Msg(back) = serde_json::from_str(&json).unwrap() else {
+            panic!("not a msg")
+        };
+        assert_eq!(back, env);
+    }
 }
