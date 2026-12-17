@@ -289,7 +289,7 @@ itself (the mock grant checker below).
 | Grant checker | Grants in the provider's KV store | Perch grant on the user's smart account |
 | Name registry | Names in the provider's KV store | Nido names on Stellar |
 | App registry | A JSON list in a Worker secret | Registration with review |
-| Mail from the app | The gateway's replay endpoint, with the gateway admin credential | SMTP to `mail.nido.fyi` through Cloudflare Email Routing |
+| Mail from the app | `wrangler dev`'s local email endpoint, into the gateway Worker's `email()` handler | SMTP to `mail.nido.fyi` through Cloudflare Email Routing |
 | Device | `nido-signin-device` with the labelled test PRF | The Nido apps, with the passkey's PRF |
 
 The provider refuses to run without `TEST_STAND_INS=1` until the Perch grant

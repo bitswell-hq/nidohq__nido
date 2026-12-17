@@ -25,10 +25,14 @@ refuses refresh. 19 of 19 checks; screenshots, logs and `summary.json` in
   uploads public halves only; at consent the provider routes the next entry
   at the gateway and registers its mailbox with the relay.
   Proof: `(cd crates/nido-inbox && cargo test -p nido-inbox-signin)`.
-- **Welcome mail through the local gateway**, sealed on arrival; the relay
-  holds ciphertext only; the device opens it with the alias key.
-  Proof: e2e checks "relay holds the message sealed", "device opens the
-  welcome email with the alias key".
+- **Welcome mail through the gateway Worker's `email()` handler** (the
+  morning kit's `infra/inbox-gateway` under `wrangler dev`, mail in through
+  its local email endpoint as SMTP would), sealed on arrival; the stored blob
+  holds no subject or body; the device opens it with the alias key. Demo
+  Notes holds no gateway credential. Also green against the relay's offline
+  gateway mode: `SIWN_GATEWAY=relay node infra/signin-provider/e2e/run.mjs`.
+  Proof: e2e checks "the relay holds it sealed", "device opens the welcome
+  email with the alias key".
 - **Revocation**: the grant is revoked, then the alias. Refresh gives
   `invalid_grant`; the next email bounces `5.1.1`; a new sign-in offers a
   fresh alias and never the revoked one.
@@ -54,10 +58,6 @@ refuses refresh. 19 of 19 checks; screenshots, logs and `summary.json` in
   like the repo's other Workers, and the Rust core keeps the keys.
 - **Deploy**: no route in `wrangler.toml` yet. Needs a real signing key,
   the Perch grant checker, and the gateway Worker's admin API.
-- **Gateway Worker**: the provider speaks the gateway admin API in
-  `spec/inbox-relay.md`; it should point at the Worker unchanged once that
-  serves the same endpoints. Tested tonight against the relay's
-  `--gateway` mode only.
 - **Perch grants**: `GrantChecker` is the seam; `MockGrantChecker` keeps
   grants in the provider's own store.
 
@@ -70,7 +70,7 @@ None hit.
 Behind `TEST_STAND_INS=1` (the Worker refuses to start without it) and the
 `test-stand-ins` Cargo feature: the signing key (`kid` `test-…`), the mock
 grant checker, the name registry in the provider's store, the device's test
-PRF, and Demo Notes sending mail through the gateway's replay endpoint
+PRF, and Demo Notes handing mail to `wrangler dev`'s local email endpoint
 instead of SMTP. Every provider page shows a TEST KEYS banner.
 
 ## Repo fit

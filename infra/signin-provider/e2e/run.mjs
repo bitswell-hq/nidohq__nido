@@ -4,15 +4,20 @@
 //   node e2e/run.mjs [--artifacts <dir>]
 //   node e2e/run.mjs --serve      # start everything and wait, for a live demo
 //
-// Starts the local alias gateway (the relay in gateway mode), the provider
-// under `wrangler dev`, and Demo Notes; makes a device with a test root key
-// and an alias pool; then in the browser:
+// Starts the alias gateway, the provider under `wrangler dev`, and Demo
+// Notes; makes a device with a test root key and an alias pool; then in the
+// browser:
 //   1. creates a Nido account with a passkey;
 //   2. signs into Demo Notes with Nido (hidden alias, the default);
 //   3. checks the welcome email arrived sealed and opens it on the device;
 //   4. revokes Demo Notes in the Nido account page;
 //   5. checks Demo Notes can no longer refresh and its next email bounces.
 // Screenshots, logs and summary.json go to the artifacts directory.
+//
+// The gateway is the Email Worker (infra/inbox-gateway) under `wrangler dev`,
+// and Demo Notes' mail goes in through its email() handler, as SMTP would.
+// SIWN_GATEWAY=relay uses the relay's offline gateway mode instead, with mail
+// through its replay endpoint.
 
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, openSync, readFileSync, writeFileSync } from "node:fs";
@@ -27,6 +32,9 @@ const provider = resolve(here, "..");
 const repo = resolve(provider, "../..");
 const inbox = join(repo, "crates/nido-inbox");
 const notesDir = join(repo, "examples/demo-notes");
+const gatewayDir = join(repo, "infra/inbox-gateway");
+const gatewayKind = process.env.SIWN_GATEWAY ?? "worker";
+if (!["worker", "relay"].includes(gatewayKind)) throw new Error("SIWN_GATEWAY is worker or relay");
 
 const serve = process.argv.includes("--serve");
 const argIdx = process.argv.indexOf("--artifacts");
@@ -89,27 +97,48 @@ const device = (...args) =>
 let browser;
 let ok = false;
 try {
-  step("build the gateway and the device (test-stand-ins)");
+  step(`build the device (test-stand-ins) and the gateway (${gatewayKind})`);
   execFileSync(
     "cargo",
     ["build", "-q", "-p", "nido-inbox-relay", "-p", "nido-inbox-signin", "--features", "nido-inbox-relay/test-stand-ins,nido-inbox-signin/test-stand-ins"],
     { cwd: inbox, stdio: "inherit" },
   );
+  if (gatewayKind === "worker") execFileSync("node", [join(gatewayDir, "scripts/build-wasm.mjs")], { stdio: "inherit" });
 
   step("test secrets");
   const secrets = join(work, "secrets");
   execFileSync("node", [join(provider, "scripts/dev-secrets.mjs"), secrets, `${NOTES}/callback`], { stdio: "inherit" });
 
-  step("start the local alias gateway, the provider and Demo Notes");
-  start("gateway", join(inbox, "target/debug/nido-inbox-relay"), [
-    "--listen", `127.0.0.1:${GATEWAY_PORT}`,
-    "--gateway",
-    "--mail-domain", DOMAIN,
-    "--state-file", join(work, "relay.json"),
-    "--gateway-key-file", join(secrets, "gateway-key"),
-    "--admin-token-file", join(secrets, "gateway-admin-token"),
-  ]);
-  start("provider", join(provider, "node_modules/.bin/wrangler"), [
+  step("start the alias gateway, the provider and Demo Notes");
+  const wrangler = join(provider, "node_modules/.bin/wrangler");
+  const wranglerEnv = { ...process.env, WRANGLER_SEND_METRICS: "false", WRANGLER_HIDE_BANNER: "true", CI: "1" };
+  const secret = (name) => readFileSync(join(secrets, name), "utf8").trim();
+  let mailEnv;
+  if (gatewayKind === "worker") {
+    start("gateway", wrangler, [
+      "dev",
+      "--ip", "127.0.0.1",
+      "--port", String(GATEWAY_PORT),
+      "--inspector-port", "0",
+      "--var", `ADMIN_TOKEN:${secret("gateway-admin-token")}`,
+      "--var", `GATEWAY_KEY:${secret("gateway-key")}`,
+      "--persist-to", join(work, "gateway-state"),
+      "--show-interactive-dev-session=false",
+    ], { cwd: gatewayDir, env: wranglerEnv });
+    // Demo Notes holds no gateway credential: its mail enters like SMTP.
+    mailEnv = { MAIL_LOCAL_EMAIL_URL: GATEWAY };
+  } else {
+    start("gateway", join(inbox, "target/debug/nido-inbox-relay"), [
+      "--listen", `127.0.0.1:${GATEWAY_PORT}`,
+      "--gateway",
+      "--mail-domain", DOMAIN,
+      "--state-file", join(work, "relay.json"),
+      "--gateway-key-file", join(secrets, "gateway-key"),
+      "--admin-token-file", join(secrets, "gateway-admin-token"),
+    ]);
+    mailEnv = { MAIL_GATEWAY_URL: GATEWAY, MAIL_GATEWAY_TOKEN_FILE: join(secrets, "gateway-admin-token") };
+  }
+  start("provider", wrangler, [
     "dev",
     "--ip", "127.0.0.1",
     "--port", String(PROVIDER_PORT),
@@ -120,15 +149,14 @@ try {
     "--var", `RELAY_URL:${GATEWAY}`,
     "--persist-to", join(work, "wrangler-state"),
     "--show-interactive-dev-session=false",
-  ], { cwd: provider, env: { ...process.env, WRANGLER_SEND_METRICS: "false", WRANGLER_HIDE_BANNER: "true", CI: "1" } });
+  ], { cwd: provider, env: wranglerEnv });
   start("demo-notes", "node", [join(notesDir, "server.mjs")], {
     env: {
       ...process.env,
       PORT: String(NOTES_PORT),
       NIDO_ISSUER: ISSUER,
       DEMO_NOTES_CLIENT: join(secrets, "demo-notes.json"),
-      MAIL_GATEWAY_URL: GATEWAY,
-      MAIL_GATEWAY_TOKEN_FILE: join(secrets, "gateway-admin-token"),
+      ...mailEnv,
     },
   });
   await waitFor(`${GATEWAY}/health`, "gateway");
@@ -241,13 +269,11 @@ Running. Stop with Ctrl-C.
 
   step("the welcome email lands sealed in the inbox");
   check("Demo Notes sent its welcome email through the gateway", session.welcome?.outcome === "delivered", session.welcome);
-  const relayState = JSON.parse(readFileSync(join(work, "relay.json"), "utf8"));
-  const blobs = Object.values(relayState.store?.mailboxes ?? {}).flatMap((mb) => Object.values(mb.messages ?? {}).map((m) => Buffer.from(m.blob, "base64")));
-  check("relay holds the message sealed (no plaintext subject or body)",
-    blobs.length === 1 && !blobs.some((b) => b.includes("Welcome") || b.includes("notes are ready")),
-    { blobs: blobs.length });
   const opened = JSON.parse(device("inbox", "--relay", GATEWAY, "--name-address", `alice@${DOMAIN}`));
   writeFileSync(join(art, "inbox-after-welcome.json"), JSON.stringify(opened, null, 2) + "\n");
+  check("the relay holds it sealed: no subject or body in the stored blob",
+    opened.length === 1 && opened[0].sealed_has_plaintext === false && opened[0].sealed_bytes > 0,
+    opened.map((m) => ({ sealed_bytes: m.sealed_bytes, sealed_has_plaintext: m.sealed_has_plaintext })));
   check("device opens the welcome email with the alias key",
     opened.length === 1 && opened[0].subject === "Welcome to Demo Notes" && opened[0].sealed_for === email,
     opened.map((m) => ({ subject: m.subject, sealed_for: m.sealed_for })));
@@ -303,7 +329,7 @@ Running. Stop with Ctrl-C.
 } finally {
   if (browser) await browser.close();
   stopAll();
-  const summary = { ok, at: new Date().toISOString(), issuer: ISSUER, checks };
+  const summary = { ok, at: new Date().toISOString(), issuer: ISSUER, gateway: gatewayKind, checks };
   writeFileSync(join(art, "summary.json"), JSON.stringify(summary, null, 2) + "\n");
   console.log(`\n${ok ? "PASS" : "FAIL"}: ${checks.filter((c) => c.ok).length}/${checks.length} checks; artifacts in ${art}`);
   process.exit(ok ? 0 : 1);
