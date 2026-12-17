@@ -140,7 +140,8 @@ The JSON is `{"aliases": [AliasRecord...], "names": [NameMailbox...]}`
 | `read_up_to` | highest sequence number already read from the relay |
 
 and each `NameMailbox` holds `name`, `mailbox_id`, `relay`, `created_at`,
-`status` and `read_up_to`, with the same meanings.
+`status` and `read_up_to`, with the same meanings, plus for a gated mailbox
+`grants` and `writers` (`label`, `token_hash`, `created_at`).
 
 A new nonce is drawn for every save. The state never leaves the user's
 devices except sealed.
@@ -153,7 +154,7 @@ account publishes it on chain next to the name, in the inbox record contract
 (`contracts/inbox-record`).
 
 ```json
-{"mailbox":"<hex>","name":"willem","public_key":"<hex>","relay":"https://...","v":1,"write_token":"<hex>"}
+{"v":1,"name":"willem","relay":"https://...","mailbox":"<hex>","public_key":"<hex>","write_token":"<hex>"}
 ```
 
 | Field | Meaning |
@@ -163,7 +164,11 @@ account publishes it on chain next to the name, in the inbox record contract
 | `relay` | the relay that holds the mailbox |
 | `mailbox` | the name's mailbox id, 32 random bytes as hex; one per name |
 | `public_key` | the alias HPKE public key for that mailbox id (same derivation as an alias) |
-| `write_token` | `nido-inbox/v1/name-write` ‖ mailbox id from the root key; anyone holding the record may write with it, never read |
+| `write_token` | an open mailbox: `nido-inbox/v1/name-write` ‖ mailbox id from the root key; anyone holding the record may write with it, never read |
+| `grants` | a gated mailbox: the contract (`C...`) holding its write grants, in place of `write_token` |
+
+A record has exactly one of `write_token` and `grants`; a reader refuses
+both or neither. Fields appear in the order above.
 
 The bytes published are the record's compact JSON, at most 1024 bytes (about
 300 in practice). Mail to a name is a sealed envelope like any other, with
@@ -176,6 +181,15 @@ construction. `set(owner, record)` and `clear(owner)` need the owner's
 authorization; `lookup(name)` asks the registry who owns the name and returns
 that owner and their record. Records are kept by owner address, not by name,
 so a transferred or released name stops returning the old holder's record.
+
+**Gated mailboxes.** The owner makes a random write token per contact, records
+`grant(owner, mailbox id, SHA-256(token))` in the contract, and hands the
+token to that contact privately. The first grant binds the mailbox to the
+owner, so nobody else can grant into it or revoke from it. The relay takes a
+write only while that grant's ledger entry exists (see
+[inbox-relay.md](inbox-relay.md#gated-mailboxes)); `revoke(owner, mailbox id,
+SHA-256(token))` removes it and stops that contact alone. The local state
+keeps each writer's label and token hash (`writers`), never the token.
 
 **Changing it.** Publishing a new mailbox and setting the new record replaces
 the old one; the old write token then reaches a mailbox nobody reads.

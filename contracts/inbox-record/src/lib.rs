@@ -10,9 +10,18 @@
 //! The record is keyed by the owner's address, not by the name, so it follows
 //! the account: transferring or releasing a name changes what the name
 //! resolves to, never whose record is returned for an address.
+//!
+//! **Write grants.** A gated mailbox takes mail only from writers its owner
+//! has granted. The owner gives each contact their own write token and
+//! records `sha256(token)` here with [`Contract::grant`]; the relay accepts a
+//! write only while that grant's ledger entry exists
+//! (`Key::Grant(mailbox, token_hash)`, persistent storage), and
+//! [`Contract::revoke`] removes it, which stops that contact's delivery and
+//! nobody else's. The first grant binds the mailbox to its owner, so nobody
+//! else can grant themselves into it.
 
 use soroban_sdk::{
-    contract, contractclient, contractimpl, contracttype, Address, Bytes, Env, String,
+    contract, contractclient, contractimpl, contracttype, Address, Bytes, BytesN, Env, String,
 };
 
 /// The most a record may hold. A v1 record is about 300 bytes.
@@ -31,9 +40,29 @@ pub trait NameRegistry {
 
 #[contracttype]
 #[derive(Clone)]
-enum Key {
+pub enum Key {
     Registry,
     Record(Address),
+    /// Who grants writes to a mailbox: set by its first grant.
+    MailboxOwner(BytesN<32>),
+    /// A live write grant: `(mailbox id, sha256 of the writer's token)`.
+    /// The relay reads this entry directly; its value is the owner.
+    Grant(BytesN<32>, BytesN<32>),
+}
+
+fn bump(e: &Env, key: &Key) {
+    e.storage()
+        .persistent()
+        .extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
+}
+
+fn check_mailbox_owner(e: &Env, owner: &Address, mailbox: &BytesN<32>) {
+    let key = Key::MailboxOwner(mailbox.clone());
+    match e.storage().persistent().get::<_, Address>(&key) {
+        Some(bound) => assert!(bound == *owner, "mailbox belongs to another owner"),
+        None => e.storage().persistent().set(&key, owner),
+    }
+    bump(e, &key);
 }
 
 #[contract]
@@ -91,6 +120,38 @@ impl Contract {
         let owner = NameRegistryClient::new(&e, &registry).resolve(&name)?;
         let record = Self::get(e, owner.clone())?;
         Some((owner, record))
+    }
+
+    /// Let the holder of the token hashing to `token_hash` write to
+    /// `mailbox`. The owner must authorize; the first grant binds the mailbox
+    /// to them.
+    pub fn grant(e: Env, owner: Address, mailbox: BytesN<32>, token_hash: BytesN<32>) {
+        owner.require_auth();
+        check_mailbox_owner(&e, &owner, &mailbox);
+        let key = Key::Grant(mailbox, token_hash);
+        e.storage().persistent().set(&key, &owner);
+        bump(&e, &key);
+    }
+
+    /// Withdraw a grant: the relay refuses that token from now on. The owner
+    /// must authorize.
+    pub fn revoke(e: Env, owner: Address, mailbox: BytesN<32>, token_hash: BytesN<32>) {
+        owner.require_auth();
+        let bound: Option<Address> = e
+            .storage()
+            .persistent()
+            .get(&Key::MailboxOwner(mailbox.clone()));
+        assert!(bound == Some(owner), "not the mailbox's owner");
+        e.storage()
+            .persistent()
+            .remove(&Key::Grant(mailbox, token_hash));
+    }
+
+    /// Whether the token hashing to `token_hash` may write to `mailbox`.
+    pub fn is_granted(e: Env, mailbox: BytesN<32>, token_hash: BytesN<32>) -> bool {
+        e.storage()
+            .persistent()
+            .has(&Key::Grant(mailbox, token_hash))
     }
 
     /// Keep `owner`'s record alive. Anyone may pay for it.
@@ -251,6 +312,52 @@ mod test {
         let (e, client, _) = setup();
         e.mock_all_auths();
         client.set(&Address::generate(&e), &Bytes::new(&e));
+    }
+
+    fn h(e: &Env, b: u8) -> BytesN<32> {
+        BytesN::from_array(e, &[b; 32])
+    }
+
+    #[test]
+    fn grant_then_revoke_one_writer() {
+        let (e, client, _) = setup();
+        e.mock_all_auths();
+        let owner = Address::generate(&e);
+        let (mailbox, alice, bob) = (h(&e, 1), h(&e, 2), h(&e, 3));
+        assert!(!client.is_granted(&mailbox, &alice));
+        client.grant(&owner, &mailbox, &alice);
+        client.grant(&owner, &mailbox, &bob);
+        assert!(client.is_granted(&mailbox, &alice));
+        client.revoke(&owner, &mailbox, &alice);
+        assert!(!client.is_granted(&mailbox, &alice));
+        assert!(client.is_granted(&mailbox, &bob), "only that writer stops");
+    }
+
+    #[test]
+    #[should_panic(expected = "mailbox belongs to another owner")]
+    fn nobody_else_can_grant_into_a_mailbox() {
+        let (e, client, _) = setup();
+        e.mock_all_auths();
+        let mailbox = h(&e, 1);
+        client.grant(&Address::generate(&e), &mailbox, &h(&e, 2));
+        client.grant(&Address::generate(&e), &mailbox, &h(&e, 9));
+    }
+
+    #[test]
+    #[should_panic(expected = "not the mailbox's owner")]
+    fn nobody_else_can_revoke() {
+        let (e, client, _) = setup();
+        e.mock_all_auths();
+        let mailbox = h(&e, 1);
+        client.grant(&Address::generate(&e), &mailbox, &h(&e, 2));
+        client.revoke(&Address::generate(&e), &mailbox, &h(&e, 2));
+    }
+
+    #[test]
+    #[should_panic]
+    fn granting_needs_the_owners_authorization() {
+        let (e, client, _) = setup();
+        client.grant(&Address::generate(&e), &h(&e, 1), &h(&e, 2));
     }
 
     #[test]

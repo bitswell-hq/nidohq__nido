@@ -33,6 +33,8 @@ limit, not an oversight. The fix is named where the design has one.
 
 | Limit | What it means | Where it goes |
 |---|---|---|
+| Write grants name a bearer token | A gated mailbox's grant is for `SHA-256(token)`: whoever holds a granted token can write, and a contact can pass theirs on. Revoking stops that token only. An open name record's write token is public by design. | Grants held by a contact's key, each write signed (a Perch grant with an ed25519 holder, as `contracts/grant-signer` does for agents) |
+| The relay trusts its RPC endpoint | A gated write is accepted on the relay's reading of one RPC node; the relay holds its state lock during that call | Several RPC endpoints, or a light client; a short cache with a stated revoke delay |
 | One admin credential on the gateway | Creating and revoking aliases is checked against one shared bearer credential (`ADMIN_TOKEN`), not against the user's account. Whoever holds it can create or revoke any alias. | A Perch grant per account and action (the `GrantChecker` seam). |
 | One gateway key for all mailboxes | The gateway derives every mailbox's write token from one secret, so it can deliver to any mailbox it routes. That is the gateway's job, but the credential is not per sender. | Per-sender revocable grants for mailbox writes. |
 | Bearer tokens | Read and write tokens travel in `Authorization` headers. A captured request can be replayed until the token changes. | Per-mailbox signing keys (spike r9 notes SimpleX's approach). |

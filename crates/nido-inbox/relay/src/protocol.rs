@@ -9,6 +9,10 @@ use serde::{Deserialize, Serialize};
 pub struct CreateMailbox {
     pub read_token_hash: String,
     pub write_token_hash: String,
+    /// A gated mailbox: writes need a live grant in this contract (`C...`)
+    /// instead of the write token. Relays that check grants only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_grants: Option<String>,
 }
 
 /// Response to `POST /v1/mailboxes/{id}/messages`.

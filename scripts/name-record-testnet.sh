@@ -5,6 +5,12 @@
 #   scripts/name-record-testnet.sh                 # Nido's testnet name registry
 #   scripts/name-record-testnet.sh --own-registry  # a fresh registry instance
 #   scripts/name-record-testnet.sh --keep          # leave the name and record up
+#   scripts/name-record-testnet.sh --gated         # writes need a grant on chain
+#
+# With --gated the record publishes no write token: the owner grants each
+# contact a token of their own on chain, the relay checks the grant over
+# Soroban RPC before taking a message, and revoking one contact's grant stops
+# their delivery while the other contact's still lands.
 #
 # Testnet only. Two throwaway key pairs, made fresh, funded by friendbot and
 # never saved under a name; the Stellar CLI's config lives in a scratch
@@ -21,14 +27,17 @@ source "$here/lib/inbox.sh"
 REGISTRY="CDVVRZAVXTUQLS5LCGUP3H26RGOIUFKNE2UEJ6CAWYMBWY5LNORF6POX"
 NETWORK="testnet"
 FRIENDBOT="https://friendbot.stellar.org"
+RPC="https://soroban-testnet.stellar.org"
 own_registry=0
 keep=0
+gated=0
 for arg in "$@"; do
   case "$arg" in
     --own-registry) own_registry=1 ;;
     --keep) keep=1 ;;
+    --gated) gated=1 ;;
     -h | --help)
-      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) die "unknown argument: $arg" ;;
@@ -93,13 +102,21 @@ note "inbox records $RECORDS"
 note "https://stellar.expert/explorer/testnet/contract/$RECORDS"
 
 say "The owner's inbox, its name and its record"
-start_offline_gateway "$work"
+# A local relay that checks write grants on testnet.
+relay_port="$(free_port)"
+RELAY_URL="http://127.0.0.1:$relay_port"
+"$INBOX_BIN/nido-inbox-relay" --listen "127.0.0.1:$relay_port" --grants-rpc "$RPC" \
+  --state-file "$work/relay-state.json" >"$work/relay.log" 2>&1 &
+INBOX_PIDS+=("$!")
+wait_health "$RELAY_URL" 30
 owner_home="$work/owner"
 sender_home="$work/sender-has-no-inbox"
-nido_inbox --home "$owner_home" init --gateway "$GATEWAY_URL" --test-key \
+nido_inbox --home "$owner_home" init --gateway "$RELAY_URL" --test-key \
   --recovery-key-out "$work/recovery-key" >/dev/null
 NAME="inbox$(od -An -N4 -tu4 /dev/urandom | tr -d ' ' | cut -c1-8)"
-record_hex="$(nido_inbox --home "$owner_home" name publish "$NAME" --hex)"
+publish=(name publish "$NAME" --hex)
+((gated)) && publish+=(--grants "$RECORDS")
+record_hex="$(nido_inbox --home "$owner_home" "${publish[@]}")"
 note "name $NAME"
 note "record ($((${#record_hex} / 2)) bytes): $(printf '%s' "$record_hex" | xxd -r -p)"
 
@@ -118,16 +135,56 @@ found_hex="$(jq -r '.[1]' <<<"$found")"
 [[ "$found_hex" == "$record_hex" ]] || die "the record on chain is not the one published"
 note "lookup($NAME) -> owner $OWNER_G and the published record"
 
-say "...and writes to it, with no inbox of their own and no card"
-nido_inbox --home "$sender_home" name send --record "$found_hex" \
-  --from "a reader on testnet" --subject "found you by name" \
-  --text "I looked up $NAME on testnet and wrote straight to your mailbox."
+expect_messages=1
+send_as() { # token-or-empty text
+  local token=()
+  [[ -z "$1" ]] || token=(--token "$1")
+  nido_inbox --home "$sender_home" name send --record "$found_hex" \
+    ${token[@]+"${token[@]}"} --from "a reader on testnet" --subject "found you by name" \
+    --text "$2"
+}
+
+if ((gated)); then
+  say "Gated: the owner grants two contacts, each with a token of their own"
+  grant_on_chain() { # verb json
+    st "$OWNER_S" contract invoke --network "$NETWORK" --id "$RECORDS" -- "$1" \
+      --owner "$OWNER_G" --mailbox "$(jq -r .mailbox <<<"$2")" \
+      --token_hash "$(jq -r .token_hash <<<"$2")" >/dev/null
+  }
+  reader="$(nido_inbox --home "$owner_home" name grant "$NAME" --label reader)"
+  other="$(nido_inbox --home "$owner_home" name grant "$NAME" --label other)"
+  if send_as "$(jq -r .token <<<"$reader")" "before any grant" 2>"$work/refused.txt"; then
+    die "a token with no grant on chain was accepted"
+  fi
+  note "before the grant is on chain, the reader's token is refused: $(tr -d '\n' <"$work/refused.txt")"
+  grant_on_chain grant "$reader"
+  grant_on_chain grant "$other"
+  note "granted on chain: reader $(jq -r .token_hash <<<"$reader" | cut -c1-16)..., other $(jq -r .token_hash <<<"$other" | cut -c1-16)..."
+
+  say "...the reader writes with their token"
+  send_as "$(jq -r .token <<<"$reader")" "I looked up $NAME on testnet; my grant let me write."
+  send_as "$(jq -r .token <<<"$other")" "The other contact, also granted."
+
+  say "The owner revokes the reader's grant on chain"
+  grant_on_chain revoke "$reader"
+  if send_as "$(jq -r .token <<<"$reader")" "after the revoke" 2>"$work/refused.txt"; then
+    die "a revoked grant still delivered"
+  fi
+  note "the reader's next message is refused: $(tr -d '\n' <"$work/refused.txt")"
+  send_as "$(jq -r .token <<<"$other")" "Still granted, still delivered."
+  note "the other contact still delivers"
+  expect_messages=3
+else
+  say "...and writes to it, with no inbox of their own and no card"
+  send_as "" "I looked up $NAME on testnet and wrote straight to your mailbox."
+fi
 [[ ! -e "$sender_home" ]] || die "sending made an inbox"
 
 say "The owner reads it"
 out="$(nido_inbox --home "$owner_home" inbox --show-ciphertext --ack)"
 printf '%s\n' "$out"
-grep -q "== name $NAME (1 message(s))" <<<"$out" || die "the message did not arrive"
+grep -q "== name $NAME ($expect_messages message(s))" <<<"$out" || die "the messages did not arrive"
+! grep -q "after the revoke" <<<"$out" || die "a revoked writer's message arrived"
 grep -q "subject visible in what the relay holds: no" <<<"$out" || die "the relay saw the subject"
 grep -q "found you by name" <<<"$out" || die "the message did not open"
 
@@ -146,4 +203,8 @@ else
   note "lookup($NAME) -> null"
 fi
 
-say "PASS: name record on testnet"
+if ((gated)); then
+  say "PASS: name record on testnet, writes gated by grants on chain"
+else
+  say "PASS: name record on testnet"
+fi

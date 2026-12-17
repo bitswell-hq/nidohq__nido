@@ -5,5 +5,6 @@
 //! format is in `spec/inbox-relay.md` and in [`protocol`].
 
 pub mod client;
+pub mod grants;
 pub mod protocol;
 pub mod server;
