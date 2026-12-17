@@ -1,0 +1,9 @@
+{
+  "name": "nido-name-record-testnet",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway testnet keys for scripts/name-record-testnet.sh.",
+  "devDependencies": {
+    "@stellar/stellar-sdk": "15.1.0"
+  }
+}
