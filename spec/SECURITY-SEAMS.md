@@ -25,3 +25,19 @@ Libraries: `hpke` 0.15 (RFC 9180), `chacha20poly1305` 0.11, `hkdf` 0.13,
 | 13 | Test stand-ins | `keys.rs` `TestPrf`, `grant.rs` `MockGrantChecker` | Behind the `test-stand-ins` feature, off by default; `lib.rs` refuses to compile it without `debug_assertions`. The test PRF's label is public: anything under it is readable by anyone. |
 
 Open items are tracked in `REPORT.md`.
+
+## Design limits of this version
+
+Choices made so the first version could ship end to end. Each is a known
+limit, not an oversight. The fix is named where the design has one.
+
+| Limit | What it means | Where it goes |
+|---|---|---|
+| One admin credential on the gateway | Creating and revoking aliases is checked against one shared bearer credential (`ADMIN_TOKEN`), not against the user's account. Whoever holds it can create or revoke any alias. | A Perch grant per account and action (the `GrantChecker` seam). |
+| One gateway key for all mailboxes | The gateway derives every mailbox's write token from one secret, so it can deliver to any mailbox it routes. That is the gateway's job, but the credential is not per sender. | Per-sender revocable grants for mailbox writes. |
+| Bearer tokens | Read and write tokens travel in `Authorization` headers. A captured request can be replayed until the token changes. | Per-mailbox signing keys (spike r9 notes SimpleX's approach). |
+| One id per mailbox | The relay uses the same mailbox id for writers and the reader, so its logs can pair them. | Separate send and receive ids per mailbox (r9). |
+| Message sizes are visible | Envelopes are not padded, so the relay learns each message's length. | Size buckets. |
+| Alias space | Random aliases come from about 369,000 combinations, and a delivered message answers differently from a bounce, so active aliases can be probed. | A larger space; rate limits on the mail and HTTP paths. |
+| No rate limits | Neither the Worker's HTTP API nor its mail path limits requests per client. | Cloudflare rate limiting in front of the Worker. |
+| The gateway reads mail | Each message is readable by the gateway for one call before it is sealed (seam 11). | Inherent while mail arrives as plain SMTP; the user's record names the gateway they trust. |
