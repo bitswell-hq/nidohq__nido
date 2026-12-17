@@ -6,9 +6,14 @@
 //
 //   NIDO_ISSUER=http://localhost:8787 DEMO_NOTES_CLIENT=./demo-notes.json node server.mjs
 //
-// Mail: real apps send through SMTP. Here the "outbound SMTP" is the local
-// alias gateway's replay endpoint (MAIL_GATEWAY_URL + MAIL_GATEWAY_TOKEN_FILE),
-// which runs the same path the gateway's email handler does.
+// Mail: real apps send through SMTP to the mail domain, where Cloudflare
+// Email Routing hands it to the gateway Worker's email() handler. Locally:
+//   MAIL_LOCAL_EMAIL_URL     the gateway under `wrangler dev`: mail goes to
+//                            its /cdn-cgi/local/email endpoint, which calls
+//                            the same email() handler, with no credential;
+//   MAIL_GATEWAY_URL (+ MAIL_GATEWAY_TOKEN_FILE)
+//                            or the gateway's replay endpoint (the relay's
+//                            offline gateway mode), with its admin token.
 
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -18,6 +23,7 @@ import * as oidc from "openid-client";
 const port = Number(process.env.PORT ?? 3000);
 const issuer = new URL(process.env.NIDO_ISSUER ?? "http://localhost:8787");
 const creds = JSON.parse(readFileSync(process.env.DEMO_NOTES_CLIENT ?? "demo-notes.json", "utf8"));
+const localEmail = process.env.MAIL_LOCAL_EMAIL_URL;
 const mailGateway = process.env.MAIL_GATEWAY_URL;
 const mailToken = process.env.MAIL_GATEWAY_TOKEN_FILE
   ? readFileSync(process.env.MAIL_GATEWAY_TOKEN_FILE, "utf8").trim()
@@ -50,10 +56,12 @@ function newSid(res) {
   return id;
 }
 
+const FROM = "hello@demo-notes.example";
+const WORKER_REJECTED = "Worker rejected email with the following reason: ";
+
 async function sendMail(to, subject, text) {
-  if (!mailGateway || !mailToken) return { outcome: "not_sent", reason: "no mail gateway configured" };
   const eml = [
-    "From: Demo Notes <hello@demo-notes.example>",
+    `From: Demo Notes <${FROM}>`,
     `To: ${to}`,
     `Subject: ${subject}`,
     `Date: ${new Date().toUTCString()}`,
@@ -64,12 +72,24 @@ async function sendMail(to, subject, text) {
     text,
     "",
   ].join("\r\n");
-  const resp = await fetch(`${mailGateway}/v1/deliver?to=${encodeURIComponent(to)}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${mailToken}`, "content-type": "message/rfc822" },
-    body: eml,
-  });
-  const result = await resp.json();
+  let result;
+  if (localEmail) {
+    const q = new URLSearchParams({ from: FROM, to });
+    const resp = await fetch(`${localEmail}/cdn-cgi/local/email?${q}`, { method: "POST", body: eml });
+    const body = await resp.text();
+    if (resp.ok) result = { outcome: "delivered" };
+    else if (body.startsWith(WORKER_REJECTED)) result = { outcome: "rejected", reason: body.slice(WORKER_REJECTED.length).trim() };
+    else result = { outcome: "error", reason: `HTTP ${resp.status}` };
+  } else if (mailGateway && mailToken) {
+    const resp = await fetch(`${mailGateway}/v1/deliver?to=${encodeURIComponent(to)}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${mailToken}`, "content-type": "message/rfc822" },
+      body: eml,
+    });
+    result = await resp.json();
+  } else {
+    result = { outcome: "not_sent", reason: "no mail route configured" };
+  }
   log("mail_sent", { subject, outcome: result.outcome, reason: result.reason });
   return result;
 }
