@@ -70,3 +70,34 @@
 ### Dead ends
 
 - None in this step.
+
+## Step 3: the UniFFI layer (`crates/nido-inbox/ffi`)
+
+### Working
+
+- One exported `Messenger` object (UniFFI 0.33.0, pinned) over the messaging
+  crate: `open(dataDir, relayUrl)`, `openWithKey(...)`, `newCard`,
+  `addContact`, `setName`, `send`, `poll`, `contacts`, `history`,
+  `removeContact`, `fingerprint`; plus `generateLocalKey` and
+  `isContactCard`. Errors arrive as `MessengerError.CutOff / CardUsed /
+  BadCard / Contact / Relay / Local`, each with a sentence to show.
+  `(cd crates/nido-inbox && cargo test -p nido-inbox-ffi)`
+- Swift and Kotlin bindings generated from the built library
+  (`NidoInbox.swift` + `NidoInboxFFI.h/.modulemap`, `fyi/nido/inbox/nido_inbox_ffi.kt`).
+- The Swift bindings compile against the macOS SDK with swiftc 6.3 and a
+  smoke program runs them against a live relay: card, hello, three messages
+  to a closed peer reopened from disk, a reply, a cut-off refused with
+  `MessengerError.CutOff`. `scripts/ffi-bindings.sh`
+
+### Could work
+
+- Kotlin: generated, not compiled; this Mac has no JDK or kotlinc. With a JDK,
+  `JNA_JAR=/path/to/jna.jar scripts/ffi-bindings.sh` compiles them.
+- The local key sits in a file next to the sealed state (`local.key`, mode
+  600) inside the app sandbox; `openWithKey` is the door for the Keychain /
+  Android Keystore follow-up.
+
+### Dead ends
+
+- Top-level Swift statements in a file other than `main.swift` do not compile
+  when several files form one module; the smoke program is `main.swift`.
