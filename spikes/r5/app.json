@@ -1,0 +1,6 @@
+{
+  "_comment": "Placeholder app identity. The team ID is not real; validate.mjs --release refuses it.",
+  "teamId": "XXXXXXXXXX",
+  "bundleId": "fyi.nido.app",
+  "domains": ["nido.fyi", "*.nido.fyi", "test.nido.fyi", "*.test.nido.fyi"]
+}
