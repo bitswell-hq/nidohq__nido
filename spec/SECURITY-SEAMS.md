@@ -2,7 +2,8 @@
 
 Every place where this repository's own code, rather than a reviewed library,
 decides how cryptography is used. A focused review starts here. Code lives in
-`crates/nido-inbox/` (Rust) and `infra/inbox-gateway/` (the Cloudflare Worker).
+`crates/nido-inbox/` (Rust), `infra/inbox-gateway/` (the Cloudflare Worker)
+and `infra/signin-provider/` (the Sign in with Nido provider).
 
 Libraries: `hpke` 0.15 (RFC 9180), `chacha20poly1305` 0.11, `hkdf` 0.13,
 `hmac` 0.13, `sha2` 0.11, `subtle` 2.6, `rand` 0.10 (ChaCha20), `getrandom`
@@ -23,5 +24,12 @@ Libraries: `hpke` 0.15 (RFC 9180), `chacha20poly1305` 0.11, `hkdf` 0.13,
 | 11 | Gateway plaintext lifetime | `core/src/gateway.rs` `process`, the Worker's `email` handler | The raw message exists only in the Worker's memory for the one call; it is not logged, stored or forwarded. Logs carry the alias's local part and the outcome only. |
 | 12 | Revocation races | routing table (Durable Object in the Worker) | Revoke marks the route revoked in one storage write; a message already past lookup when revoke lands is still delivered (sealed). Revoked aliases are never reissued. |
 | 13 | Test stand-ins | `keys.rs` `TestPrf`, `grant.rs` `MockGrantChecker` | Behind the `test-stand-ins` feature, off by default; `lib.rs` refuses to compile it without `debug_assertions`. The test PRF's label is public: anything under it is readable by anyone. |
+| 14 | ID token signing | `infra/signin-provider/src/oidc.ts` `signIdToken`, `jwks` | `jose` ES256 with the key's `kid`; the JWK Set publishes `x`/`y` only. The private key lives only in a Worker secret. Tonight it is a labelled test key (`kid` `test-…`). |
+| 15 | Pairwise subjects | `oidc.ts` `pairwiseSub` | HMAC-SHA256 (WebCrypto) under the provider's pairwise secret over length-prefixed label, sector and account id. Whoever holds the secret and the account ids can link one user's subjects across apps. |
+| 16 | PKCE | `oidc.ts` `pkceMatches` | S256 only; the verifier's length and alphabet are checked (RFC 7636); the comparison is constant time. |
+| 17 | Passkey checks | `infra/signin-provider/src/index.ts` `verifyPasskey`, `registerVerify` | `@simplewebauthn/server`; origin and RP id are fixed by `ISSUER` and `RP_ID`; user verification required; each challenge is single-use and lives 5 minutes; the signature counter is stored. |
+| 18 | Codes and tokens | `index.ts` `authorizeConsent`, `token` | 256 random bits from `crypto.getRandomValues`, stored as SHA-256. Codes are single-use (120 s) and need an atomic take; refresh tokens rotate; every exchange and UserInfo call checks the grant. |
+| 19 | Alias pool | `crates/nido-inbox/signin`, `index.ts` `registerVerify`, `src/gateway.ts` `parsePool` | The device uploads public halves only (alias, mailbox id, HPKE public key, read-token hash). The provider is trusted, like the gateway, to route an alias to the key it was given; a substituted key shows up as mail the device cannot open. |
+| 20 | App revocation | `index.ts` `accountRevoke` | The grant is revoked before the alias, so refresh fails even if the gateway call fails; the alias revoke is idempotent and retried. ID tokens already issued stay valid until they expire (600 s). Mail already past the gateway's lookup is still delivered, sealed. |
 
 Open items are tracked in `REPORT.md`.
