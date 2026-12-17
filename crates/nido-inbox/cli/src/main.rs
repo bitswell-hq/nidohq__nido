@@ -6,10 +6,12 @@
 //! nido-inbox alias list
 //! nido-inbox inbox --show-ciphertext
 //! nido-inbox alias revoke quiet-otter-42
+//! nido-inbox msg card --qr
 //! ```
 
 mod check;
 mod home;
+mod msg;
 mod send;
 
 use std::path::PathBuf;
@@ -93,6 +95,11 @@ enum Command {
         /// Unlock with the labelled test key from now on.
         #[arg(long)]
         test_key: bool,
+    },
+    /// Message other Nido users: contact cards, send, read, cut off.
+    Msg {
+        #[command(subcommand)]
+        command: msg::MsgCommand,
     },
     /// Send .eml files to an alias through a gateway, as Email Routing would.
     Send {
@@ -209,6 +216,7 @@ fn run(home: &Home, command: Command) -> Res<()> {
             recovery_key,
             test_key,
         } => recover(home, &recovery_key, test_key),
+        Command::Msg { command } => msg::run(home, command),
         Command::Send {
             to,
             via,

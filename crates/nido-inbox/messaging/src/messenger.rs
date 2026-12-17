@@ -171,9 +171,7 @@ pub fn fingerprint(identity_key: &[u8]) -> String {
 fn clean_name(name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
-        return Err(Error::BadCard(
-            "a contact name is 1 to 64 characters, no control characters",
-        ));
+        return Err(Error::BadName);
     }
     Ok(name.to_string())
 }
@@ -391,10 +389,7 @@ impl<C: SessionCrypto> Messenger<C> {
             self.state.contacts.pop();
             let _ = self.relay.delete(&in_mailbox, &in_read);
             self.save()?;
-            return Err(not_found_as(
-                e,
-                Error::BadCard("this card was already used or withdrawn"),
-            ));
+            return Err(not_found_as(e, Error::CardUsed));
         }
         Ok(())
     }

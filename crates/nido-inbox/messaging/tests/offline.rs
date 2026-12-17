@@ -163,10 +163,7 @@ fn a_card_works_once() {
     assert_eq!(bob.pending_cards(), 0);
 
     let mut carol = w.open("carol");
-    assert_eq!(
-        carol.add_contact(&card, "bob"),
-        Err(Error::BadCard("this card was already used or withdrawn"))
-    );
+    assert_eq!(carol.add_contact(&card, "bob"), Err(Error::CardUsed));
     assert!(carol.contacts().is_empty(), "the failed import is undone");
 }
 
