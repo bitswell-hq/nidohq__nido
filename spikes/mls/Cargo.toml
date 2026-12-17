@@ -1,0 +1,20 @@
+# MLS decision spike: a two-member openmls group over the inbox relay.
+# Its own workspace, so it builds without touching the inbox workspace's lock.
+[workspace]
+
+[package]
+name = "nido-mls-spike"
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+nido-inbox-core = { path = "../../crates/nido-inbox/core", features = ["os-rng"] }
+nido-inbox-relay = { path = "../../crates/nido-inbox/relay" }
+openmls = "=0.9.2"
+openmls_rust_crypto = "=0.6.0"
+openmls_basic_credential = "=0.6.0"
+openmls_traits = "=0.6.0"
+# The current 1:1 plan, measured side by side.
+vodozemac = "=0.12.0"
