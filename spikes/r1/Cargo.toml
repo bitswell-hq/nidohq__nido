@@ -1,0 +1,19 @@
+[package]
+name = "spike-r1-pq-sealing"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "Spike R1: seal inbound mail with HPKE over the X-Wing (X25519 + ML-KEM-768) hybrid KEM"
+
+# Standalone: never part of the repository workspace.
+[workspace]
+
+[dependencies]
+# rozbb/rust-hpke: RFC 9180 plus the post-quantum KEMs (X-Wing, ML-KEM) from
+# draft-ietf-hpke-pq. Default features: x25519, mlkem (pulls RustCrypto
+# ml-kem + x-wing), chacha, getrandom, alloc.
+hpke = "=0.15.3"
+
+[profile.release]
+debug = false
