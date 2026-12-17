@@ -23,6 +23,8 @@ serde.workspace = true
 serde_json.workspace = true
 hex.workspace = true
 clap.workspace = true
+ohttp.workspace = true
+bhttp.workspace = true
 
 [dev-dependencies]
 nido-inbox-relay = { path = ".", features = ["test-stand-ins"] }

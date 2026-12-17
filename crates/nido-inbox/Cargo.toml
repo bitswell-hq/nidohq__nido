@@ -31,3 +31,6 @@ nido-inbox-relay = { path = "relay" }
 tiny_http = "0.12"
 ureq = { version = "3.2", default-features = false, features = ["rustls", "json"] }
 clap = { version = "4.5", features = ["derive", "env"] }
+# Oblivious HTTP (RFC 9458) and Binary HTTP (RFC 9292) for private fetch.
+ohttp = { version = "0.8", default-features = false, features = ["client", "server", "rust-hpke"] }
+bhttp = "0.8"
