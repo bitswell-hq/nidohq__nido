@@ -7,11 +7,14 @@
 //! nido-inbox inbox --show-ciphertext
 //! nido-inbox alias revoke quiet-otter-42
 //! nido-inbox msg card --qr
+//! nido-inbox name publish willem --hex     # the record to put on chain
+//! nido-inbox name send --record <hex> --text "found you by name"
 //! ```
 
 mod check;
 mod home;
 mod msg;
+mod name;
 mod send;
 
 use std::path::PathBuf;
@@ -21,9 +24,10 @@ use clap::{Parser, Subcommand};
 use nido_inbox_core::alias::{AliasAddress, AliasRecord, AliasStatus};
 use nido_inbox_core::derive::{alias_keypair, mailbox_read_token};
 use nido_inbox_core::keys::{AeadCustody, KeyBundle, RecoveryKey, RootKey, RootKeyCustody};
-use nido_inbox_core::mailbox::{MailboxClient, MailboxId, TokenHash};
+use nido_inbox_core::mailbox::{MailboxClient, MailboxId, StoredMessage, TokenHash};
+use nido_inbox_core::name::name_aad;
 use nido_inbox_core::rng::os_rng;
-use nido_inbox_core::seal::{is_envelope, HpkeSealer, MailSealer};
+use nido_inbox_core::seal::{is_envelope, AliasSecretKey, HpkeSealer, MailSealer};
 use nido_inbox_core::Error;
 use nido_inbox_relay::client::{GatewayAdmin, HttpMailbox};
 use nido_inbox_relay::protocol::CreateAlias;
@@ -71,7 +75,12 @@ enum Command {
         #[command(subcommand)]
         command: AliasCommand,
     },
-    /// Fetch, open and show mail.
+    /// A mailbox published next to a Nido name, and writing to one.
+    Name {
+        #[command(subcommand)]
+        command: name::NameCommand,
+    },
+    /// Fetch, open and show mail (to aliases and to published names).
     Inbox {
         /// Only this alias (address or local part).
         #[arg(long)]
@@ -206,6 +215,7 @@ fn run(home: &Home, command: Command) -> Res<()> {
             AliasCommand::List => alias_list(home),
             AliasCommand::Revoke { alias } => alias_revoke(home, &alias),
         },
+        Command::Name { command } => name::run(home, command),
         Command::Inbox {
             alias,
             show_ciphertext,
@@ -409,6 +419,45 @@ fn show_message(raw: &[u8], full: bool) {
     }
 }
 
+/// Show one fetched message: what the relay holds if asked, then the opened mail.
+fn show_fetched(m: &StoredMessage, secret: &AliasSecretKey, aad: &[u8], show_ct: bool, full: bool) {
+    println!("  #{} received {}", m.seq, m.received_at);
+    if show_ct {
+        let head: String = hex::encode(&m.blob[..m.blob.len().min(48)]);
+        println!(
+            "    relay holds {} bytes, sealed: {} ({}...)",
+            m.blob.len(),
+            if is_envelope(&m.blob) {
+                "yes, NIB1 envelope"
+            } else {
+                "NO"
+            },
+            head
+        );
+    }
+    match HpkeSealer.open(secret, aad, &m.blob) {
+        Ok(plain) => {
+            if show_ct {
+                let subject = mail_parser::MessageParser::default()
+                    .parse(&plain)
+                    .and_then(|m| m.subject().map(str::to_string))
+                    .unwrap_or_default();
+                let visible = !subject.is_empty()
+                    && m.blob
+                        .windows(subject.len())
+                        .any(|w| w == subject.as_bytes());
+                println!(
+                    "    subject visible in what the relay holds: {}",
+                    if visible { "YES" } else { "no" }
+                );
+                println!("    opened with this device's alias key:");
+            }
+            show_message(&plain, full)
+        }
+        Err(e) => println!("    could not open: {e}"),
+    }
+}
+
 fn inbox(home: &Home, only: Option<&str>, show_ct: bool, ack: bool, full: bool) -> Res<()> {
     let config = home.config()?;
     let root = home.unlock(&config)?;
@@ -433,41 +482,7 @@ fn inbox(home: &Home, only: Option<&str>, show_ct: bool, ack: bool, full: bool) 
         println!("== {} ({} message(s))", record.address, messages.len());
         let pair = alias_keypair(&root, &record.mailbox_id);
         for m in &messages {
-            println!("  #{} received {}", m.seq, m.received_at);
-            if show_ct {
-                let head: String = hex::encode(&m.blob[..m.blob.len().min(48)]);
-                println!(
-                    "    relay holds {} bytes, sealed: {} ({}...)",
-                    m.blob.len(),
-                    if is_envelope(&m.blob) {
-                        "yes, NIB1 envelope"
-                    } else {
-                        "NO"
-                    },
-                    head
-                );
-            }
-            match HpkeSealer.open(&pair.secret, &record.address.aad(), &m.blob) {
-                Ok(plain) => {
-                    if show_ct {
-                        let subject = mail_parser::MessageParser::default()
-                            .parse(&plain)
-                            .and_then(|m| m.subject().map(str::to_string))
-                            .unwrap_or_default();
-                        let visible = !subject.is_empty()
-                            && m.blob
-                                .windows(subject.len())
-                                .any(|w| w == subject.as_bytes());
-                        println!(
-                            "    subject visible in what the relay holds: {}",
-                            if visible { "YES" } else { "no" }
-                        );
-                        println!("    opened with this device's alias key:");
-                    }
-                    show_message(&plain, full)
-                }
-                Err(e) => println!("    could not open: {e}"),
-            }
+            show_fetched(m, &pair.secret, &record.address.aad(), show_ct, full);
             total += 1;
         }
         let last = messages.last().map(|m| m.seq).unwrap_or(0);
@@ -476,6 +491,33 @@ fn inbox(home: &Home, only: Option<&str>, show_ct: bool, ack: bool, full: bool) 
             let n = relay
                 .ack(&record.mailbox_id, &read, last)
                 .map_err(|e| format!("acknowledging {}: {e}", record.address))?;
+            println!("  acknowledged: the relay deleted {n} message(s)");
+        }
+    }
+    for entry in state.names.iter_mut() {
+        if only_local.as_deref().is_some_and(|l| l != entry.name) {
+            continue;
+        }
+        let read = mailbox_read_token(&root, &entry.mailbox_id);
+        let relay = HttpMailbox::new(&entry.relay);
+        let messages = relay
+            .fetch_since(&entry.mailbox_id, &read, 0)
+            .map_err(|e| format!("fetching name {}: {e}", entry.name))?;
+        if messages.is_empty() {
+            continue;
+        }
+        println!("== name {} ({} message(s))", entry.name, messages.len());
+        let pair = alias_keypair(&root, &entry.mailbox_id);
+        for m in &messages {
+            show_fetched(m, &pair.secret, &name_aad(&entry.name), show_ct, full);
+            total += 1;
+        }
+        let last = messages.last().map(|m| m.seq).unwrap_or(0);
+        entry.read_up_to = entry.read_up_to.max(last);
+        if ack {
+            let n = relay
+                .ack(&entry.mailbox_id, &read, last)
+                .map_err(|e| format!("acknowledging name {}: {e}", entry.name))?;
             println!("  acknowledged: the relay deleted {n} message(s)");
         }
     }
