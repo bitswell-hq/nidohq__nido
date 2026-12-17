@@ -1,0 +1,23 @@
+# Spike R8: count flagged messages on the relay without decrypting them.
+# Standalone workspace: never part of the repository workspace.
+[workspace]
+
+[package]
+name = "r8-blind-count"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[dependencies]
+tfhe = { version = "=1.8.2", features = ["integer"] }
+serde = "1"
+
+[profile.release]
+lto = "thin"
+
+# TFHE is unusably slow unoptimised; keep tests fast.
+[profile.test]
+opt-level = 3
+[profile.dev]
+opt-level = 3
