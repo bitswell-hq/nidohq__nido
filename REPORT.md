@@ -7,7 +7,10 @@ that PR's branch until it is merged. Each lane's full report is in
 
 ## Incidents
 
-None.
+- **Budget.** Spend could not be metered live. At about 02:25 the run
+  assumed it was near the $150 mark and dropped to the main path plus one
+  lane (an upstream re-cut); the research and messaging lanes stopped
+  taking new work.
 
 ## Working
 
@@ -19,6 +22,7 @@ None.
 - **Demo** (`scripts/inbox-demo.sh --local | --offline | --live URL`): create an alias, send mail, show the relay holds only the sealed envelope (and that the subject is not in it), open it, revoke and bounce. Opens with the labelled test key or with a passkey PRF output (`--unlock passkey`). Offline backup in one command: `scripts/demo-offline.sh`. Proof: rehearsal step 10.
 - **Cloudflare tooling, fenced** (`scripts/cloudflare-{dns,mail,teardown}.sh`, `scripts/lib/cloudflare.sh`): DNS snapshot and add-only diff, Email Routing for the subdomain, one literal rule per alias, teardown back to the snapshot. Every call passes an allowlist of method and path. Proof: `scripts/test-cloudflare-teardown.sh` (pagination, add-only diff, a changed record fails, apex records caught and rolled back, a zone already using Email Routing left alone, nothing pre-existing touched, the fence refuses the rest).
 - **Protocol spec, draft v1** (`spec/`): record formats, the mailbox protocol and gateway behaviour, versioned as `nido-inbox/v1`. Known-answer vectors and HTTP examples are generated from the code, and a second implementation written from the spec text re-derives every vector. Proof: `(cd crates/nido-inbox && cargo test -p nido-inbox-core --test spec_vectors && cargo test -p nido-inbox-relay --test spec_examples)`.
+- **Native messaging** (C, #153, #154, #157, #160, #166, #171, #173): Olm sessions (vodozemac, behind a `SessionCrypto` trait) over inbox mailboxes, started from single-use contact cards; `nido-inbox msg` commands; a UniFFI `Messenger` with SwiftUI and Compose shells; replies, reactions, edits, deletes, delivery and read receipts, disappearing messages (#166); a second device linked through an encrypted history archive (#171); files up to 25 MiB as sealed blobs, the key inside the message (#173). Design limits are in `spec/SECURITY-SEAMS.md`. Proof: `(cd crates/nido-inbox && cargo test -p nido-inbox-messaging)` and `scripts/e2e-messaging.sh`, on #173's branch.
 - **Sign in with Nido** (G, #148): an OpenID Connect provider Worker (code flow with PKCE, ES256 ID tokens, pairwise `sub`, passkey sign-in) gives each app a hidden alias by default. The welcome email lands sealed through the gateway's `email()` handler. Revoking the app refuses refresh and bounces the next email. Demo Notes is a stock `openid-client` app. Proof: `node infra/signin-provider/e2e/run.mjs` (19 checks in headless Chromium with a virtual passkey), and rehearsal step 10b (#150).
 - **Passkey PRF** (D, #131): a CTAP2 virtual authenticator returns the same 32-byte PRF output for the same credential and salt, a different one for another salt, and nothing after the credential is deleted. Root-key custody (PRF wrap, recovery-phrase wrap, recover, re-wrap) works behind one trait. Proof: `spikes/D-passkey-prf/run.sh`.
 - **Post-quantum sealing** (r1, #130): the `hpke` crate's X-Wing (X25519 + ML-KEM-768) seals and opens mail with one type change. Per mail it adds 1,088 bytes, and the alias key grows from 32 to 1,216 bytes. Seal and open stay under 0.1 ms for 16 KiB. Proof: `cargo test --manifest-path spikes/r1/Cargo.toml`.

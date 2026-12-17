@@ -41,3 +41,16 @@ limit, not an oversight. The fix is named where the design has one.
 | Alias space | Random aliases come from about 369,000 combinations, and a delivered message answers differently from a bounce, so active aliases can be probed. | A larger space; rate limits on the mail and HTTP paths. |
 | No rate limits | Neither the Worker's HTTP API nor its mail path limits requests per client. | Cloudflare rate limiting in front of the Worker. |
 | The gateway reads mail | Each message is readable by the gateway for one call before it is sealed (seam 11). | Inherent while mail arrives as plain SMTP; the user's record names the gateway they trust. |
+
+Messaging ([#166](https://github.com/bitswell-hq/nidohq__nido/pull/166),
+[#171](https://github.com/bitswell-hq/nidohq__nido/pull/171),
+[#173](https://github.com/bitswell-hq/nidohq__nido/pull/173)) adds these:
+
+| Limit | What it means |
+|---|---|
+| Read receipts | A receipt tells the sender when a message was read. |
+| Cooperative deletes | Deleting a sent message and disappearing messages rely on the other side's software honouring the request. A modified client can keep everything. |
+| Linking a new device | When a contact has several devices, only one of them is linked to a new device of yours. |
+| Device-link gap | Messages that arrive after the history archive is made and before the new device connects to each contact are not on the new device. |
+| Attachment blobs | A blob stays on the relay until its sender deletes it or 45-day retention removes it. The relay sees each blob's size and when it is fetched. |
+| Bearer read tokens for archives and attachments | Anyone holding an archive's or an attachment's read token can fetch it until it is deleted. |
