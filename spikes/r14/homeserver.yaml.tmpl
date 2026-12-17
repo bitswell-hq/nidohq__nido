@@ -1,0 +1,54 @@
+# Synapse for the R14 spike: a local homeserver whose only way in is
+# Sign in with Nido. Rendered by run.mjs; values in @@...@@ are filled in.
+# Loopback only, no federation, no key servers, no stats.
+server_name: "localhost"
+public_baseurl: "http://localhost:@@SYNAPSE_PORT@@/"
+pid_file: /data/homeserver.pid
+listeners:
+  - port: @@SYNAPSE_PORT@@
+    bind_addresses: ["127.0.0.1"]
+    type: http
+    tls: false
+    x_forwarded: false
+    resources:
+      - names: [client]
+        compress: false
+database:
+  name: sqlite3
+  args:
+    database: /data/homeserver.db
+media_store_path: /data/media_store
+signing_key_path: /data/localhost.signing.key
+report_stats: false
+trusted_key_servers: []
+suppress_key_server_warning: true
+macaroon_secret_key: "@@MACAROON_SECRET@@"
+form_secret: "@@FORM_SECRET@@"
+
+# No passwords and no open registration: an account exists only through Nido.
+enable_registration: false
+password_config:
+  enabled: false
+
+oidc_providers:
+  - idp_id: nido
+    idp_name: "Nido"
+    issuer: "@@ISSUER@@"
+    client_id: "@@CLIENT_ID@@"
+    client_secret: "@@CLIENT_SECRET@@"
+    client_auth_method: client_secret_basic
+    scopes: ["openid", "email"]
+    pkce_method: always
+    id_token_signing_alg_values_supported: ["ES256"]
+    # The local issuer is plain http on localhost; Synapse insists on https
+    # unless discovery checks are skipped. A deployed issuer is https.
+    skip_verification: true
+    user_mapping_provider:
+      config:
+        # The Matrix user is keyed on the pairwise sub; the visible localpart
+        # is the hidden alias's local part, so the homeserver never learns
+        # the Nido name.
+        subject_claim: "sub"
+        localpart_template: "{{ user.email | localpart_from_email }}"
+        display_name_template: "{{ user.email | localpart_from_email }}"
+        email_template: "{{ user.email }}"
