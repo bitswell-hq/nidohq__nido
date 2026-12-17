@@ -21,6 +21,10 @@ pub enum Error {
     CutOff(String),
     /// The local state file could not be read, opened or written.
     Storage(String),
+    /// No message (or more than one) in the conversation has this id prefix.
+    UnknownMessage(String),
+    /// A reply, reaction, edit or delete the conversation does not allow.
+    NotAllowed(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -49,6 +53,10 @@ impl fmt::Display for Error {
                 "{n}'s mailbox is gone: they removed you, so the message was not delivered"
             ),
             Error::Storage(e) => write!(f, "state: {e}"),
+            Error::UnknownMessage(id) => {
+                write!(f, "no single message in this conversation has the id {id}")
+            }
+            Error::NotAllowed(why) => write!(f, "{why}"),
         }
     }
 }

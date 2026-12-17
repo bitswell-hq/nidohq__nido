@@ -73,11 +73,11 @@ peer() { # who args... -- one short-lived process, as if the app opened and clos
   return $status
 }
 
-expect_lines() { # actual expected... : the [contact] lines, in order
+expect_lines() { # actual expected... : the [contact] lines, in order, without their #id
   local actual="$1"
   shift
   local got
-  got="$(printf '%s\n' "$actual" | grep '^\[' || true)"
+  got="$(printf '%s\n' "$actual" | grep '^\[' | sed 's/  #[0-9a-f]\{8\}$//' || true)"
   local want
   want="$(printf '%s\n' "$@")"
   [[ "$got" == "$want" ]] || fail "expected, in order:
@@ -168,6 +168,67 @@ for who in alice bob; do
   done
 done
 log "ok: sessions survived; both state files are sealed"
+
+expect_has() { # text pattern what
+  grep -q -- "$2" <<<"$1" || fail "$3: expected '$2' in:
+$1"
+  log "ok: $3"
+}
+
+sent_id() { sed -n 's/^sent to .* #\([0-9a-f]\{8\}\)$/\1/p'; }
+
+step "rich messages: reply, reaction, edit, delete"
+lunch="$(peer alice msg send bob "lunch?" | sent_id)"
+[[ -n "$lunch" ]] || fail "no message id from send"
+out="$(peer bob msg read)"
+expect_lines "$out" "[Alice] lunch?"
+peer bob msg send Alice "yes" --reply "$lunch" >/dev/null
+peer bob msg react Alice "$lunch" "👍" >/dev/null
+out="$(peer alice msg read)"
+expect_lines "$out" "[bob] (re #$lunch) yes"
+expect_has "$out" "bob reacted 👍 to #$lunch" "Alice sees Bob's reaction"
+expect_has "$out" "bob read #$lunch" "Alice gets Bob's read receipt"
+if peer bob msg edit Alice "$lunch" "dinner?" >/dev/null 2>&1; then
+  fail "Bob edited Alice's message"
+fi
+peer alice msg edit bob "$lunch" "lunch at 1?" >/dev/null
+out="$(peer bob msg read)"
+expect_has "$out" "Alice edited #$lunch: lunch at 1?" "Bob sees the edit"
+peer alice msg delete bob "$lunch" >/dev/null
+out="$(peer bob msg read)"
+expect_has "$out" "Alice deleted #$lunch" "Bob sees the delete"
+out="$(peer bob msg history Alice)"
+expect_has "$out" "\[Alice\] (deleted)  #$lunch" "the deleted message is a tombstone on Bob's side"
+! grep -q "lunch at 1" <<<"$out" || fail "Bob's history still holds the deleted text"
+
+step "receipts: read by default, delivery only once Bob turns them off"
+peer bob msg receipts off >/dev/null
+quiet="$(peer alice msg send bob "quiet" | sent_id)"
+peer bob msg read >/dev/null
+out="$(peer alice msg read)"
+expect_has "$out" "bob received #$quiet" "a delivery receipt still comes"
+! grep -q "bob read #$quiet" <<<"$out" || fail "a read receipt came with receipts off"
+out="$(peer alice msg history bob)"
+expect_has "$out" "quiet  #$quiet  (received)" "Alice's history shows received, not read"
+peer bob msg receipts on >/dev/null
+
+step "disappearing messages: off by default, then 2 seconds"
+out="$(peer alice msg history bob)"
+! grep -q "disappears" <<<"$out" || fail "a message disappears with no timer set"
+peer alice msg timer bob 2s >/dev/null
+gone="$(peer alice msg send bob "this goes" | sent_id)"
+out="$(peer bob msg read)"
+expect_has "$out" "Alice set disappearing messages to 2s" "Bob gets the timer"
+expect_lines "$out" "[Alice] this goes"
+sleep 3
+for who in alice bob; do
+  out="$(peer "$who" msg history)"
+  ! grep -q "#$gone" <<<"$out" || fail "$who still shows the disappearing message"
+done
+log "ok: the message is gone on both sides; earlier messages stay"
+peer bob msg timer Alice off >/dev/null
+out="$(peer alice msg read)"
+expect_has "$out" "bob turned off disappearing messages" "Alice gets the timer change"
 
 step "Bob cuts Alice off"
 peer bob msg remove Alice >/dev/null

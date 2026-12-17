@@ -47,6 +47,22 @@ do {
     check(alice.contacts().map { $0.name } == ["bob"], "Alice's contact list")
     check(bob.history(contact: "Alice").count == 4, "Bob's history")
 
+    // Rich messages: a reply, a reaction, a read receipt, an edit.
+    let lunch = try alice.sendMessage(contact: "bob", text: "lunch?", replyTo: nil)
+    _ = try bob.poll()
+    _ = try bob.sendMessage(contact: "Alice", text: "yes", replyTo: String(lunch.prefix(8)))
+    try bob.react(contact: "Alice", message: lunch, emoji: "👍")
+    check(try bob.markRead(contact: "Alice") == 4, "Bob reads the four unread")
+    let rich = try alice.poll()
+    check(rich.messages.first?.replyTo == lunch, "the reply names lunch?")
+    check(rich.updates.contains { $0.kind == "reaction" && $0.detail == "👍" }, "Alice sees the reaction")
+    let mine = alice.history(contact: "bob").first { $0.id == lunch }
+    check(mine?.receipt == .read, "lunch? shows read")
+    try alice.edit(contact: "bob", message: lunch, text: "lunch at 1?")
+    _ = try bob.poll()
+    let edited = bob.history(contact: "Alice").first { $0.id == lunch }
+    check(edited?.text == "lunch at 1?" && edited?.edited == true, "Bob sees the edit")
+
     try bob.removeContact(contact: "Alice")
     do {
         _ = try alice.send(contact: "bob", text: "are you there?")

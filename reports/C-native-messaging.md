@@ -133,3 +133,38 @@
 ### Dead ends
 
 - None in this step.
+
+## Rung: rich messages
+
+### Working
+
+- A versioned message schema inside the encrypted payload (`v: 2`, a random
+  16-byte id per message, `kind` = text, reaction, edit, delete, receipt or
+  timer). Receivers read version 1 text and drop kinds they do not know
+  (counted as `unsupported`), so newer clients can add kinds.
+- Replies by id, one reaction per side (replace, take back), edits and
+  deletes for everyone (own messages, within 24 hours), delivery receipts
+  (always), read receipts (on by default; off sends none and shows none),
+  disappearing messages per conversation (off by default; ours run from
+  sending, theirs from reading, synced by a timer message).
+  `(cd crates/nido-inbox && cargo test -p nido-inbox-messaging --test rich)`
+- CLI: `msg send --reply`, `react`, `edit`, `delete`, `timer`, `receipts`;
+  `read` marks messages read; `history` shows ids, reactions, edited,
+  received/read and timers. `scripts/e2e-messaging.sh` runs all of it
+  between two processes, including a 2-second timer that empties both
+  histories.
+- The ffi exposes the same calls (`sendMessage`, `react`, `edit`,
+  `deleteMessage`, `setDisappearing`, `markRead`, `setReadReceipts`) and the
+  Swift smoke run covers a reply, a reaction, a read receipt and an edit.
+
+### Could work
+
+- The app shells show the new fields only as far as the existing views do;
+  reply, react and timer controls are not drawn yet.
+- Timer races: two timer changes crossing in flight leave each side with the
+  other's setting. Signal orders them with a version number; a counter on
+  the timer message would do the same.
+
+### Dead ends
+
+- None.

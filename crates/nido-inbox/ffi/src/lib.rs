@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use nido_inbox_core::rng::{os_rng, CryptoRng};
 use nido_inbox_messaging::card::ContactCard;
 use nido_inbox_messaging::messenger::Relay;
-use nido_inbox_messaging::Error;
+use nido_inbox_messaging::{Error, ReceiptKind, Update};
 use nido_inbox_relay::client::HttpMailbox;
 
 mod aliases;
@@ -45,6 +45,8 @@ pub enum MessengerError {
     Relay(String),
     /// The local state could not be read or written, or a session failed.
     Local(String),
+    /// No such message, or a reply, reaction, edit or delete not allowed on it.
+    Message(String),
 }
 
 impl std::fmt::Display for MessengerError {
@@ -54,7 +56,8 @@ impl std::fmt::Display for MessengerError {
         | Self::BadCard(m)
         | Self::Contact(m)
         | Self::Relay(m)
-        | Self::Local(m)) = self;
+        | Self::Local(m)
+        | Self::Message(m)) = self;
         f.write_str(m)
     }
 }
@@ -79,6 +82,7 @@ impl From<Error> for MessengerError {
                 | nido_inbox_core::Error::TooLarge { .. },
             ) => Self::Relay(m),
             Error::Core(_) | Error::Session(_) | Error::Storage(_) => Self::Local(m),
+            Error::UnknownMessage(_) | Error::NotAllowed(_) => Self::Message(m),
         }
     }
 }
@@ -93,15 +97,108 @@ pub struct Contact {
     /// They removed you.
     pub cut_off: bool,
     pub created_at: u64,
+    /// The conversation's disappearing timer in seconds; none when off.
+    pub expires_in: Option<u64>,
+}
+
+#[derive(uniffi::Record)]
+pub struct Reaction {
+    pub from_me: bool,
+    pub emoji: String,
+}
+
+/// How far an outgoing message got.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Receipt {
+    Delivered,
+    Read,
+}
+
+impl From<ReceiptKind> for Receipt {
+    fn from(r: ReceiptKind) -> Self {
+        match r {
+            ReceiptKind::Delivered => Self::Delivered,
+            ReceiptKind::Read => Self::Read,
+        }
+    }
 }
 
 #[derive(uniffi::Record)]
 pub struct ChatMessage {
     pub contact: String,
+    /// The sender's id for the message; replies, reactions, edits and
+    /// deletes name it.
+    pub id: String,
     pub outgoing: bool,
+    /// Empty once deleted.
     pub text: String,
     pub sent_at: u64,
+    /// Outgoing: the relay accepted it.
     pub delivered: bool,
+    pub reply_to: Option<String>,
+    pub reactions: Vec<Reaction>,
+    pub edited: bool,
+    pub deleted: bool,
+    /// Outgoing: the contact's receipt, if any.
+    pub receipt: Option<Receipt>,
+    /// Incoming: marked read.
+    pub read: bool,
+    /// When it disappears (seconds since 1970), once its timer started.
+    pub expires_at: Option<u64>,
+    /// Not a message but a change to the conversation, described in `text`.
+    pub notice: bool,
+}
+
+/// A change the contact made: kind is reaction, edit, delete, delivered,
+/// read or timer. `target` is the message it applies to (for receipts, the
+/// first of `targets`); `detail` is the emoji, new text, or timer seconds.
+#[derive(uniffi::Record)]
+pub struct ChatUpdate {
+    pub contact: String,
+    pub kind: String,
+    pub targets: Vec<String>,
+    pub detail: Option<String>,
+}
+
+impl From<Update> for ChatUpdate {
+    fn from(u: Update) -> Self {
+        let (contact, kind, targets, detail) = match u {
+            Update::Reaction {
+                contact,
+                target,
+                emoji,
+            } => (contact, "reaction", vec![target], emoji),
+            Update::Edit {
+                contact,
+                target,
+                text,
+            } => (contact, "edit", vec![target], Some(text)),
+            Update::Delete { contact, target } => (contact, "delete", vec![target], None),
+            Update::Receipt {
+                contact,
+                receipt,
+                ids,
+            } => (
+                contact,
+                match receipt {
+                    ReceiptKind::Delivered => "delivered",
+                    ReceiptKind::Read => "read",
+                },
+                ids,
+                None,
+            ),
+            Update::Timer {
+                contact,
+                expires_in,
+            } => (contact, "timer", vec![], expires_in.map(|s| s.to_string())),
+        };
+        Self {
+            contact,
+            kind: kind.to_string(),
+            targets,
+            detail,
+        }
+    }
 }
 
 /// What one poll brought in.
@@ -109,18 +206,37 @@ pub struct ChatMessage {
 pub struct PollResult {
     pub new_contacts: Vec<String>,
     pub messages: Vec<ChatMessage>,
+    pub updates: Vec<ChatUpdate>,
     /// Blobs that did not open and were dropped.
     pub skipped: u32,
+    /// Messages of a kind this version does not know.
+    pub unsupported: u32,
 }
 
 impl From<nido_inbox_messaging::ChatMessage> for ChatMessage {
     fn from(m: nido_inbox_messaging::ChatMessage) -> Self {
         Self {
             contact: m.contact,
+            id: m.id,
             outgoing: m.outgoing,
             text: m.text,
             sent_at: m.sent_at,
             delivered: m.delivered,
+            reply_to: m.reply_to,
+            reactions: m
+                .reactions
+                .into_iter()
+                .map(|r| Reaction {
+                    from_me: r.from_me,
+                    emoji: r.emoji,
+                })
+                .collect(),
+            edited: m.edited,
+            deleted: m.deleted,
+            receipt: m.receipt.map(Into::into),
+            read: m.read,
+            expires_at: m.expires_at,
+            notice: m.notice,
         }
     }
 }
@@ -230,13 +346,65 @@ impl Messenger {
         Ok(self.lock().send(&contact, &text)?)
     }
 
+    /// Send `text`, as a reply to the message `reply_to` when given. Returns
+    /// the new message's id.
+    pub fn send_message(
+        &self,
+        contact: String,
+        text: String,
+        reply_to: Option<String>,
+    ) -> Result<String> {
+        Ok(self
+            .lock()
+            .send_text(&contact, &text, reply_to.as_deref())?
+            .id)
+    }
+
+    /// React to a message with an emoji, or (none) take the reaction back.
+    pub fn react(&self, contact: String, message: String, emoji: Option<String>) -> Result<()> {
+        Ok(self.lock().react(&contact, &message, emoji.as_deref())?)
+    }
+
+    /// Change one of your messages, within 24 hours of sending it.
+    pub fn edit(&self, contact: String, message: String, text: String) -> Result<()> {
+        Ok(self.lock().edit(&contact, &message, &text)?)
+    }
+
+    /// Delete one of your messages for everyone, within 24 hours.
+    pub fn delete_message(&self, contact: String, message: String) -> Result<()> {
+        Ok(self.lock().delete(&contact, &message)?)
+    }
+
+    /// The conversation's disappearing timer, in seconds; none turns it off.
+    pub fn set_disappearing(&self, contact: String, seconds: Option<u64>) -> Result<()> {
+        Ok(self.lock().set_disappearing(&contact, seconds)?)
+    }
+
+    /// Mark a conversation read (when it is on screen): timers start and,
+    /// with read receipts on, the contact is told. Returns how many were unread.
+    pub fn mark_read(&self, contact: String) -> Result<u32> {
+        let n = self.lock().mark_read(&contact)?;
+        Ok(u32::try_from(n).unwrap_or(u32::MAX))
+    }
+
+    /// Read receipts, on by default.
+    pub fn set_read_receipts(&self, on: bool) -> Result<()> {
+        Ok(self.lock().set_read_receipts(on)?)
+    }
+
+    pub fn read_receipts(&self) -> bool {
+        self.lock().read_receipts()
+    }
+
     /// Fetch, open and acknowledge everything waiting.
     pub fn poll(&self) -> Result<PollResult> {
         let inbox = self.lock().poll()?;
         Ok(PollResult {
             new_contacts: inbox.new_contacts,
             messages: inbox.messages.into_iter().map(Into::into).collect(),
+            updates: inbox.updates.into_iter().map(Into::into).collect(),
             skipped: u32::try_from(inbox.skipped).unwrap_or(u32::MAX),
+            unsupported: u32::try_from(inbox.unsupported).unwrap_or(u32::MAX),
         })
     }
 
@@ -249,6 +417,7 @@ impl Messenger {
                 fingerprint: c.fingerprint,
                 cut_off: c.cut_off,
                 created_at: c.created_at,
+                expires_in: c.expires_in,
             })
             .collect()
     }
