@@ -5,7 +5,7 @@ steps (each pointing into [MORNING.md](MORNING.md), which has the command,
 what success looks like and how to undo it), the demo, what to say about
 its limits, and what to decide in the meeting.
 
-**Version: third draft, 07:39 UTC.** Nothing is merged into `nido-inbox`
+**Version: third draft, 07:54 UTC.** Nothing is merged into `nido-inbox`
 tonight, so you deploy from the kit's branch. To merge the overnight work,
 [section 7](#7-merge-order) recommends two PRs:
 [#174](https://github.com/bitswell-hq/nidohq__nido/pull/174), which brings
@@ -164,7 +164,7 @@ baseline checks waived (see Checks below).
 
 1. **[#174](https://github.com/bitswell-hq/nidohq__nido/pull/174)
    "Integrate the overnight inbox work"** (branch `fm/p2p-integration-all`,
-   `612396f2`). It merges 37 of the PRs below in order, each with a merge
+   `4fc8835a`). It merges 37 of the PRs below in order, each with a merge
    commit, so each shows as merged when #174 lands. Its conflicts were all
    both sides adding next to each other: workspace members, `Cargo.lock`,
    spec table rows, CLI `mod` lines.
@@ -245,36 +245,44 @@ landed. Row 39, this report, merges cleanly last.
 
 ## 8. Integration rehearsal
 
-`scripts/morning-rehearsal.sh` on two integrations, each on a clone with
-nothing installed beforehand:
+`scripts/morning-rehearsal.sh` on each integration, each on a fresh clone
+with nothing installed beforehand:
 
-- **#174, `612396f2`:** a fresh clone of branch `fm/p2p-integration-all`
-  from the fork, which is `nido-inbox` (`55122856`) plus 37 PRs. In the
-  same tree, `cargo test --workspace` and `cargo clippy --all-targets -D
-  warnings` pass in `crates/nido-inbox` with `test-stand-ins` on, and so
-  does `cargo fmt --check`.
+- **#174, `4fc8835a`:** branch `fm/p2p-integration-all` cloned from the
+  fork, which is `nido-inbox` (`55122856`) plus 37 PRs. In the same tree,
+  `cargo test --workspace` and `cargo clippy --all-targets -D warnings`
+  pass in `crates/nido-inbox` with `test-stand-ins` on, and so does
+  `cargo fmt --check`.
+- **#175, `a5b97d44`:** branch `fm/p2p-integration-followup` cloned from
+  the fork: #174 (as of `612396f2`) plus the last five PRs.
 - **Clean subset, `832c07a2`:** `nido-inbox` plus only the 26 PRs that merge
-  with no conflict at all (rows 1 to 25 and row 39), done in a temporary
+  with no conflict at all (rows 1 to 25 and row 39), merged in a temporary
   local clone.
 
-Result: **all 14 steps pass on both.**
+| Step | What | #174 `4fc8835a` | #175 `a5b97d44` | Clean subset `832c07a2` |
+|---|---|---|---|---|
+| 0 | Preflight: doctor, builds, all test suites | PASS | PASS | PASS |
+| 1 | Snapshot the zone's DNS | PASS | PASS | PASS |
+| 2 | Deploy the gateway Worker | PASS | PASS | PASS |
+| 3 | Set secrets; /health ok | PASS | PASS | PASS |
+| 4 | Live check: check-gateway (replay and email paths) | PASS | PASS | PASS |
+| 4b | Optional: external relay (RELAY_URL) | PASS | PASS | PASS |
+| 5 | Turn on Email Routing for mail.nido.fyi | PASS | PASS | PASS |
+| 6 | DNS diff: only additions under mail.nido.fyi | PASS | PASS | PASS |
+| 7 | Meeting inbox, first alias, its routing rule | PASS | PASS | PASS |
+| 8 | Send a test mail to the alias | PASS | PASS | PASS |
+| 9 | Confirm the sealed blob arrives and opens | PASS | PASS | PASS |
+| 10 | Rehearse the demo (live, passkey, test key, offline) | PASS | PASS | PASS |
+| 10b | Optional final act: Sign in with Nido | PASS | FAIL, then PASS | PASS |
+| 11 | Teardown back to the snapshot | PASS | not run, then PASS | PASS |
 
-| Step | What | #174 `612396f2` | Clean subset `832c07a2` |
-|---|---|---|---|
-| 0 | Preflight: doctor, builds, all test suites | PASS | PASS |
-| 1 | Snapshot the zone's DNS | PASS | PASS |
-| 2 | Deploy the gateway Worker | PASS | PASS |
-| 3 | Set secrets; /health ok | PASS | PASS |
-| 4 | Live check: check-gateway (replay and email paths) | PASS | PASS |
-| 4b | Optional: external relay (RELAY_URL) | PASS | PASS |
-| 5 | Turn on Email Routing for mail.nido.fyi | PASS | PASS |
-| 6 | DNS diff: only additions under mail.nido.fyi | PASS | PASS |
-| 7 | Meeting inbox, first alias, its routing rule | PASS | PASS |
-| 8 | Send a test mail to the alias | PASS | PASS |
-| 9 | Confirm the sealed blob arrives and opens | PASS | PASS |
-| 10 | Rehearse the demo (live, passkey, test key, offline) | PASS | PASS |
-| 10b | Optional final act: Sign in with Nido | PASS | PASS |
-| 11 | Teardown back to the snapshot | PASS | PASS |
+**Step 10b failed once on #175, then passed.** The end-to-end run's last
+check, signing in again after sign-out, started its next page load before
+the sign-out redirect had finished, and the browser aborted it. That is a
+timing race in the test, not in Sign in with Nido. #175 changes nothing in
+the sign-in code. The fix waits for the redirect. It is in #150 and so in
+#174 from `4fc8835a`, and #175 picks it up when #174 lands first. If step
+10b fails this way in the morning, rerun the rehearsal.
 
 The rehearsal also passes on its own on a fresh clone of each deploy
 source: the kit (`7c548427`, steps 0 to 11) and the kit with Sign in with
