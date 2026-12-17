@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Passkey PRF spike</title>
+</head>
+<body>
+<h1>Passkey PRF spike</h1>
+<p>Registers a passkey with the WebAuthn <code>prf</code> extension and reads the
+PRF output for a given salt. <code>driver.mjs</code> calls the functions on
+<code>window.prfSpike</code>; nothing here runs on its own.</p>
+<script>
+  const hex = (buf) =>
+    Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+  const utf8 = (s) => new TextEncoder().encode(s);
+  const b64url = (buf) =>
+    btoa(String.fromCharCode(...new Uint8Array(buf)))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const fromB64url = (s) =>
+    Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+
+  window.prfSpike = {
+    // Create a discoverable credential and ask the authenticator to enable PRF.
+    async register() {
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          rp: { id: location.hostname, name: 'Nido PRF spike' },
+          user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'spike', displayName: 'Spike' },
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+          authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+          extensions: { prf: {} },
+        },
+      });
+      const ext = cred.getClientExtensionResults();
+      return { credentialId: b64url(cred.rawId), prfEnabled: ext.prf?.enabled === true };
+    },
+
+    // Assert with the credential and return the PRF output(s) for one or two salts.
+    async evaluate(credentialId, first, second) {
+      const evalInput = { first: utf8(first) };
+      if (second !== undefined) evalInput.second = utf8(second);
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          rpId: location.hostname,
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          allowCredentials: [{ type: 'public-key', id: fromB64url(credentialId) }],
+          userVerification: 'required',
+          extensions: { prf: { eval: evalInput } },
+        },
+      });
+      const results = assertion.getClientExtensionResults().prf?.results;
+      return {
+        first: results?.first ? hex(results.first) : null,
+        second: results?.second ? hex(results.second) : null,
+      };
+    },
+  };
+</script>
+</body>
+</html>

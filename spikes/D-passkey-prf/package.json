@@ -1,0 +1,12 @@
+{
+  "name": "nido-spike-d-passkey-prf",
+  "private": true,
+  "type": "module",
+  "description": "Passkey PRF spike: drives a CTAP2 virtual authenticator in headless Chromium and checks the PRF output is stable per salt.",
+  "scripts": {
+    "prf": "node driver.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.60.0"
+  }
+}
