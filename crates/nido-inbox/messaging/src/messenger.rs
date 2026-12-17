@@ -33,6 +33,7 @@ use zeroize::Zeroizing;
 
 use crate::card::ContactCard;
 use crate::crypto::{BoxKey, SessionCrypto};
+use crate::invite::Invite;
 use crate::olm::OlmCrypto;
 use crate::payload::{Grant, Payload};
 use crate::store::SealedFile;
@@ -80,6 +81,9 @@ struct PendingCard {
     #[serde(with = "token_hex")]
     reply_read: Token,
     created_at: u64,
+    /// For an invite link: the deadline the relay enforces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expires_at: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -296,6 +300,7 @@ impl<C: SessionCrypto> Messenger<C> {
             },
             reply_read,
             created_at: now(),
+            expires_at: None,
         });
         self.save()?;
         Ok(ContactCard {
@@ -306,6 +311,49 @@ impl<C: SessionCrypto> Messenger<C> {
             intro_write: write,
             intro_key: key,
             reply_read_hash,
+        })
+    }
+
+    /// A one-use invite link, good until `expires_at`: a card whose intro
+    /// mailbox the relay closes after one write or at the deadline.
+    pub fn create_invite(&mut self, expires_at: u64) -> Result<Invite> {
+        if expires_at <= now() {
+            return Err(Error::InviteExpired);
+        }
+        let card = self.create_card()?;
+        let intro = self.state.pending.last().expect("just added").intro.clone();
+        if let Err(e) =
+            self.relay
+                .limit_writes(&intro.mailbox, &intro.token, Some(1), Some(expires_at))
+        {
+            self.state.pending.pop();
+            let _ = self.relay.delete(&intro.mailbox, &intro.token);
+            self.save()?;
+            return Err(e.into());
+        }
+        self.state
+            .pending
+            .last_mut()
+            .expect("just added")
+            .expires_at = Some(expires_at);
+        self.save()?;
+        Ok(Invite {
+            card,
+            expires_at,
+            from: self.state.name.clone(),
+        })
+    }
+
+    /// Open an invite link: refused if it has expired; otherwise as
+    /// [`Messenger::add_contact`], and the relay refuses it if someone used
+    /// the link first.
+    pub fn accept_invite(&mut self, invite: &Invite, name: &str) -> Result<()> {
+        if invite.expired(now()) {
+            return Err(Error::InviteExpired);
+        }
+        self.add_contact(&invite.card, name).map_err(|e| match e {
+            Error::CardUsed => Error::InviteUsed,
+            e => e,
         })
     }
 
@@ -389,7 +437,11 @@ impl<C: SessionCrypto> Messenger<C> {
             self.state.contacts.pop();
             let _ = self.relay.delete(&in_mailbox, &in_read);
             self.save()?;
-            return Err(not_found_as(e, Error::CardUsed));
+            return Err(match e {
+                nido_inbox_core::Error::UsedUp => Error::CardUsed,
+                nido_inbox_core::Error::Expired => Error::InviteExpired,
+                e => not_found_as(e, Error::CardUsed),
+            });
         }
         Ok(())
     }
@@ -484,6 +536,13 @@ impl<C: SessionCrypto> Messenger<C> {
                     // contact is saved.
                     let _ = self.relay.delete(&card.intro.mailbox, &card.intro.token);
                     inbox.new_contacts.push(name);
+                }
+                None if self.state.pending[i].expires_at.is_some_and(|t| now() >= t) => {
+                    // An invite nobody used in time: the relay takes no more
+                    // writes to it, so drop it.
+                    let card = self.state.pending.remove(i);
+                    self.save()?;
+                    let _ = self.relay.delete(&card.intro.mailbox, &card.intro.token);
                 }
                 None => {
                     // Nothing usable: acknowledge the junk so it is not

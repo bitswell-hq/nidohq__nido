@@ -33,3 +33,7 @@ nido-inbox-relay = { workspace = true, features = ["test-stand-ins"] }
 [[test]]
 name = "e2e"
 required-features = ["test-stand-ins"]
+
+[[test]]
+name = "invites"
+required-features = ["test-stand-ins"]

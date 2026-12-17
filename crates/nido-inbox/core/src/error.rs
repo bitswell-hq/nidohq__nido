@@ -23,6 +23,10 @@ pub enum Error {
     NotFound,
     /// The mailbox or alias already exists with different settings.
     Conflict,
+    /// The mailbox takes no more writes: its write limit is used up.
+    UsedUp,
+    /// The mailbox takes no more writes: its write deadline has passed.
+    Expired,
     /// The randomness source failed.
     Randomness,
     /// A relay or gateway call failed (client side).
@@ -46,6 +50,8 @@ impl fmt::Display for Error {
             Error::Unauthorized => write!(f, "unauthorized"),
             Error::NotFound => write!(f, "not found"),
             Error::Conflict => write!(f, "already exists"),
+            Error::UsedUp => write!(f, "this mailbox takes no more writes: already used"),
+            Error::Expired => write!(f, "this mailbox takes no more writes: expired"),
             Error::Randomness => write!(f, "randomness source failed"),
             Error::Transport(e) => write!(f, "transport: {e}"),
         }

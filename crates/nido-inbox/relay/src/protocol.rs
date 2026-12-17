@@ -11,6 +11,16 @@ pub struct CreateMailbox {
     pub write_token_hash: String,
 }
 
+/// `PUT /v1/mailboxes/{id}/limit` (read token): at most `writes` more puts,
+/// none at or after `until` (unix seconds). Past either, a put gets 410.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct WriteLimit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<u64>,
+}
+
 /// Response to `POST /v1/mailboxes/{id}/messages`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PutResponse {

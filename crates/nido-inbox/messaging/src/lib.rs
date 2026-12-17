@@ -20,6 +20,7 @@
 pub mod card;
 pub mod crypto;
 mod error;
+pub mod invite;
 pub mod messenger;
 pub mod olm;
 mod payload;
