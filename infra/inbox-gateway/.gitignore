@@ -1,0 +1,5 @@
+node_modules/
+.wrangler/
+.dev.vars
+# Built from crates/nido-inbox/gateway-wasm by `npm run build`.
+src/nido_inbox_gateway.wasm
