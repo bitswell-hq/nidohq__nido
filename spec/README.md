@@ -6,7 +6,7 @@ is built, not plans.
 
 | Document | What it fixes |
 |---|---|
-| [inbox-records.md](inbox-records.md) | Labels, the root key and key bundle, recovery key, alias keys and tokens, the sealed envelope, gateway routes, local state, versioning |
+| [inbox-records.md](inbox-records.md) | Labels, the root key and key bundle, recovery key, alias keys and tokens, the sealed envelope, gateway routes, local state, name records, versioning |
 | [inbox-relay.md](inbox-relay.md) | The mailbox protocol: the relay and gateway HTTP API |
 | [inbox-gateway.md](inbox-gateway.md) | What the gateway does with inbound mail, what it keeps, alias lifecycle, retention, limits |
 | [SECURITY-SEAMS.md](SECURITY-SEAMS.md) | Every place this repository's code wires cryptography, for review; the design limits of this version |

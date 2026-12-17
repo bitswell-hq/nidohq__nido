@@ -5,6 +5,7 @@
 //! | Alias HPKE key pair (input keying material for RFC 9180 `DeriveKeyPair`) | `nido-inbox/v1/alias-hpke` ‖ mailbox id |
 //! | Mailbox read token | `nido-inbox/v1/mailbox-read` ‖ mailbox id |
 //! | Local state key | `nido-inbox/v1/state` |
+//! | Name mailbox write token (see [`crate::name`]) | `nido-inbox/v1/name-write` ‖ mailbox id |
 //!
 //! The salt is always [`PROTOCOL_LABEL`]. The mailbox id is 32 random bytes per
 //! alias, so each alias gets independent keys and the relay learns nothing
@@ -38,6 +39,12 @@ pub fn alias_keypair(root: &RootKey, mailbox: &MailboxId) -> AliasKeyPair {
 /// The token that reads and acknowledges this alias's mailbox.
 pub fn mailbox_read_token(root: &RootKey, mailbox: &MailboxId) -> Token {
     Token::from_bytes(expand(root, "mailbox-read", mailbox.as_bytes()))
+}
+
+/// A 32-byte key for `label` and `context`, for modules that own their label
+/// (`name-write`).
+pub(crate) fn expand_for(root: &RootKey, label: &str, context: &[u8]) -> [u8; 32] {
+    expand(root, label, context)
 }
 
 /// The key the local state file is sealed with.

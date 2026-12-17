@@ -153,3 +153,120 @@ fn create_receive_read_revoke_recover() {
     relay.stop();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A mailbox published next to a Nido name: the owner publishes a record, a
+/// sender with no inbox of their own writes to it from the record alone (as
+/// they would after looking the name up on chain), and the owner reads it.
+#[test]
+fn publish_a_name_and_receive_mail_by_name() {
+    use nido_inbox_core::mailbox::{MailboxClient, MailboxId};
+    use nido_inbox_core::name::NameRecord;
+    use nido_inbox_relay::client::HttpMailbox;
+
+    let mut rng = os_rng().unwrap();
+    let admin = Token::generate(&mut rng);
+    let relay = spawn(
+        "127.0.0.1:0",
+        Relay::new(
+            None,
+            Some(GatewayConfig {
+                mail_domain: "mail.nido.fyi".into(),
+                gateway_key: Token::generate(&mut rng).as_bytes().to_vec(),
+                admin: Box::new(MockGrantChecker::new(&admin)),
+            }),
+            system_clock(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "nido-inbox-e2e-name-{}",
+        Token::generate(&mut rng).to_hex()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let owner = Cli {
+        home: dir.join("owner"),
+    };
+    let sender = Cli {
+        home: dir.join("sender-has-no-inbox"),
+    };
+    owner.ok(&[
+        "init",
+        "--gateway",
+        &relay.url,
+        "--test-key",
+        "--recovery-key-out",
+        dir.join("recovery").to_str().unwrap(),
+    ]);
+
+    assert!(!owner.run(&["name", "publish", "Willem"]).status.success());
+    let hex_record = owner.ok(&["name", "publish", "willem", "--hex"]);
+    let again = owner.ok(&["name", "publish", "willem", "--hex"]);
+    assert_eq!(hex_record, again, "publishing again shows the same record");
+    let record = NameRecord::from_bytes(&hex::decode(hex_record.trim()).unwrap()).unwrap();
+    assert_eq!(record.name, "willem");
+    assert_eq!(record.relay, relay.url);
+    assert!(owner.ok(&["name", "list"]).contains("willem"));
+
+    let out = sender.ok(&[
+        "name",
+        "send",
+        "--record",
+        hex_record.trim(),
+        "--from",
+        "a friend",
+        "--subject",
+        "found you by name",
+        "--text",
+        "No card needed.",
+    ]);
+    assert!(out.contains("delivered to willem: message #1"), "{out}");
+    assert!(!sender.home.exists(), "sending needs no inbox");
+
+    // The published write token writes; it does not read.
+    let relay_client = HttpMailbox::new(&relay.url);
+    assert!(relay_client
+        .fetch_since(&record.mailbox, &record.write_token, 0)
+        .is_err());
+
+    // A record edited to another name seals to the same key with a different
+    // name bound in: it is delivered but does not open.
+    let mut other = record.clone();
+    other.name = "someone".into();
+    sender.ok(&[
+        "name",
+        "send",
+        "--record",
+        &String::from_utf8(other.to_bytes()).unwrap(),
+        "--text",
+        "x",
+    ]);
+
+    let inbox = owner.ok(&["inbox", "--show-ciphertext", "--ack"]);
+    assert!(inbox.contains("== name willem (2 message(s))"), "{inbox}");
+    assert!(inbox.contains("Subject: found you by name"), "{inbox}");
+    assert!(inbox.contains("| No card needed."), "{inbox}");
+    assert!(
+        inbox.contains("subject visible in what the relay holds: no"),
+        "{inbox}"
+    );
+    assert!(inbox.contains("could not open"), "{inbox}");
+    assert!(inbox.contains("the relay deleted 2 message(s)"), "{inbox}");
+    assert!(owner.ok(&["inbox"]).contains("no mail"));
+
+    // A record for a mailbox the relay does not know is refused on delivery.
+    let mut unknown = record;
+    unknown.mailbox = MailboxId::generate(&mut rng);
+    assert!(!sender
+        .run(&[
+            "name",
+            "send",
+            "--record",
+            &String::from_utf8(unknown.to_bytes()).unwrap(),
+            "--text",
+            "x",
+        ])
+        .status
+        .success());
+    std::fs::remove_dir_all(&dir).ok();
+}

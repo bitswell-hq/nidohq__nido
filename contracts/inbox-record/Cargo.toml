@@ -1,0 +1,17 @@
+[package]
+name = "nido-inbox-record"
+description = "Inbox records next to Nido names: where to reach an account's inbox, looked up by name."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["lib", "cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
