@@ -101,3 +101,35 @@
 
 - Top-level Swift statements in a file other than `main.swift` do not compile
   when several files form one module; the smoke program is `main.swift`.
+
+## Step 4: SwiftUI and Compose shells (`apps/`)
+
+### Working
+
+- `AliasInbox` in the ffi for the alias and mail screens: create (passkey PRF
+  secret over a salt, recovery key returned once) or, in `test-stand-ins`
+  builds only, the labelled test key; create, list and revoke aliases; fetch
+  and open mail. Same data-directory layout as the CLI home.
+  `(cd crates/nido-inbox && cargo test -p nido-inbox-ffi --features test-stand-ins)`
+- The Rust core cross-compiles for `aarch64-apple-ios-sim`, and the SwiftUI
+  shell (chats with QR card, add contact, conversation; aliases; mail; TEST
+  KEY banner; debug launch arguments) compiles and links into an
+  `IOSSIMULATOR` arm64 `NidoInbox.app` with no Xcode project.
+  `scripts/build-ios.sh`
+
+### Could work
+
+- Running either app: this Mac has no iOS simulator runtime and no Android
+  SDK, so neither has been launched. `scripts/build-ios.sh --run` and
+  `scripts/build-android.sh --run` install, launch with debug arguments, and
+  save a log and screenshot once they exist; `apps/README.md` has the
+  device-to-device offline scenario as commands.
+- The Compose shell is written against the generated Kotlin API but has not
+  been compiled (no JDK, Gradle or SDK here). `scripts/build-android.sh`
+  lists what is missing.
+- The apps keep the gateway admin token (a stand-in for a Perch grant) in
+  the app's data directory.
+
+### Dead ends
+
+- None in this step.

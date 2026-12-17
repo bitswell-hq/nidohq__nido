@@ -1142,9 +1142,12 @@ dependencies = [
 name = "nido-inbox-ffi"
 version = "0.1.0"
 dependencies = [
+ "mail-parser",
  "nido-inbox-core",
  "nido-inbox-messaging",
  "nido-inbox-relay",
+ "serde",
+ "serde_json",
  "tempfile",
  "uniffi",
 ]

@@ -1,5 +1,6 @@
-//! The apps' one door into the Rust core: a [`Messenger`] object, exported
-//! to Swift and Kotlin with UniFFI.
+//! The apps' one door into the Rust core: a [`Messenger`] object for chat and
+//! an [`AliasInbox`] for mail aliases, exported to Swift and Kotlin with
+//! UniFFI.
 //!
 //! The app shells never touch keys, sessions or the network: they open a
 //! messenger in their sandbox, show its card (as text or a QR code they draw),
@@ -19,6 +20,12 @@ use nido_inbox_messaging::card::ContactCard;
 use nido_inbox_messaging::messenger::Relay;
 use nido_inbox_messaging::Error;
 use nido_inbox_relay::client::HttpMailbox;
+
+mod aliases;
+
+pub use aliases::{
+    new_prf_salt, stored_prf_salt, test_stand_ins_enabled, Alias, AliasInbox, InboxConfig, Mail,
+};
 
 uniffi::setup_scaffolding!();
 
