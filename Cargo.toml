@@ -17,7 +17,9 @@ members = [
 # crates/agent-host is its own workspace: Wasmtime's Cranelift needs
 # `arbitrary` 1.4 and soroban-sdk's testutils pin `arbitrary` ~1.3, and one
 # lockfile holds one of them.
-exclude = ["examples", "vendor/perch", "crates/agent-host"]
+# crates/nido-inbox is its own workspace: the alias inbox builds for the
+# Mac and for a Worker's wasm32 without resolving the Soroban contracts.
+exclude = ["examples", "vendor/perch", "crates/agent-host", "crates/nido-inbox"]
 
 [workspace.package]
 version = "0.1.0"
