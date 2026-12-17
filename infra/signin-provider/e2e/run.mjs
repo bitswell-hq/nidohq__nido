@@ -312,7 +312,13 @@ Running. Stop with Ctrl-C.
 
   step("signing in again is a new consent, not the old session");
   await page.goto(NOTES);
+  // Sign-out posts /logout and then redirects to /. Wait for that redirect
+  // (the page is already on /, so wait for the navigation, not the URL), or
+  // the next navigation can be aborted by it or run before the logout.
+  const signedOut = page.waitForEvent("framenavigated", (f) => f === page.mainFrame());
   await page.click("#sign-out");
+  await signedOut;
+  await page.waitForLoadState("load");
   await page.goto(`${NOTES}/login`);
   await page.waitForURL(`${ISSUER}/authorize?**`);
   await page.click("#signin-passkey");
