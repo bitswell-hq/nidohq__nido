@@ -325,6 +325,7 @@ fn status_of(e: &Error) -> u16 {
         Error::Unauthorized => 401,
         Error::NotFound | Error::UnknownAlias => 404,
         Error::Conflict => 409,
+        Error::UsedUp | Error::Expired => 410,
         Error::TooLarge { .. } => 413,
         _ => 400,
     }
@@ -490,6 +491,7 @@ impl State {
             (Method::Delete, ["v1", "mailboxes", id]) => self.delete_mailbox(id, auth),
             (Method::Put, ["v1", "mailboxes", id, "wake"]) => self.set_wake(id, auth, Some(body)),
             (Method::Delete, ["v1", "mailboxes", id, "wake"]) => self.set_wake(id, auth, None),
+            (Method::Put, ["v1", "mailboxes", id, "limit"]) => self.limit_writes(id, auth, body),
             (Method::Post, ["v1", "aliases"]) => self.create_alias(auth, body),
             (Method::Delete, ["v1", "aliases", local]) => self.revoke_alias(auth, local),
             (Method::Post, ["v1", "deliver"]) => {
@@ -645,6 +647,23 @@ impl State {
             if let Some(w) = self.data.wake.get(&id.to_hex()) {
                 self.pending_wakes.push(w.clone());
             }
+        }
+    }
+
+    fn limit_writes(&mut self, id: &str, auth: Option<&str>, body: &[u8]) -> Reply {
+        let result = (|| {
+            let id = MailboxId::from_hex(id)?;
+            let token = bearer(auth)?;
+            let limit: WriteLimit =
+                serde_json::from_slice(body).map_err(|_| Error::Malformed("request body"))?;
+            self.data
+                .store
+                .limit_writes(&id, &token, limit.writes, limit.until)?;
+            self.save()
+        })();
+        match result {
+            Ok(()) => (200, "{}".into()),
+            Err(e) => err(e),
         }
     }
 

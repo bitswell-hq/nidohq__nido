@@ -3,6 +3,8 @@
 //! ```sh
 //! nido-inbox msg card --qr            # Bob: a single-use card to show Alice
 //! nido-inbox msg add nido-card1:... --name bob
+//! nido-inbox msg invite               # a one-use link, good for a day
+//! nido-inbox msg accept nido-invite1:...
 //! nido-inbox msg send bob "hello"
 //! nido-inbox msg read                 # Bob: new contacts and messages
 //! nido-inbox msg send alice "yes" --reply 1a2b3c4d
@@ -35,6 +37,7 @@ use clap::Subcommand;
 use nido_inbox_core::derive::messaging_state_key;
 use nido_inbox_messaging::card::ContactCard;
 use nido_inbox_messaging::chat::{format_duration, parse_duration};
+use nido_inbox_messaging::invite::Invite;
 use nido_inbox_messaging::messenger::{Inbox, Relay};
 use nido_inbox_messaging::{ChatMessage, History, Messenger, ReceiptKind, Update};
 use nido_inbox_relay::client::HttpMailbox;
@@ -59,6 +62,28 @@ pub enum MsgCommand {
         /// What to call them here.
         #[arg(long)]
         name: String,
+    },
+    /// Make a one-use invite link: the first person to open it becomes your
+    /// contact; the relay refuses anyone after them, and everyone once the
+    /// link expires.
+    Invite {
+        /// Seconds the link stays good for.
+        #[arg(long, default_value_t = 86_400)]
+        expires_in_secs: u64,
+        /// Also draw the link as a QR code.
+        #[arg(long)]
+        qr: bool,
+        /// Write the link to this file instead of printing it.
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Open someone's invite link: they become your contact.
+    Accept {
+        /// The link, `@file` to read it from a file, or `-` for stdin.
+        link: String,
+        /// What to call them here (default: the name in the link).
+        #[arg(long)]
+        name: Option<String>,
     },
     /// Set the name people who import your cards see first.
     Name { name: String },
@@ -160,7 +185,12 @@ fn open(home: &Home) -> Res<Messenger> {
 }
 
 fn read_card(arg: &str) -> Res<ContactCard> {
-    let text = if arg == "-" {
+    ContactCard::parse(&read_arg(arg)?).map_err(|e| e.to_string())
+}
+
+/// The argument itself, `@file`'s contents, or stdin for `-`.
+fn read_arg(arg: &str) -> Res<String> {
+    Ok(if arg == "-" {
         let mut s = String::new();
         std::io::stdin()
             .read_to_string(&mut s)
@@ -170,8 +200,7 @@ fn read_card(arg: &str) -> Res<ContactCard> {
         std::fs::read_to_string(path).map_err(|e| format!("reading {path}: {e}"))?
     } else {
         arg.to_string()
-    };
-    ContactCard::parse(&text).map_err(|e| e.to_string())
+    })
 }
 
 fn qr(text: &str) -> Res<String> {
@@ -391,6 +420,32 @@ pub fn run(home: &Home, command: MsgCommand) -> Res<()> {
         MsgCommand::Add { card, name } => {
             let card = read_card(&card)?;
             m.add_contact(&card, &name).map_err(e)?;
+            println!("added {name}; they will see you once they read their messages");
+        }
+        MsgCommand::Invite {
+            expires_in_secs,
+            qr: draw,
+            out,
+        } => {
+            let invite = m.create_invite(crate::now() + expires_in_secs).map_err(e)?;
+            let text = invite.to_text();
+            match out {
+                Some(path) => {
+                    std::fs::write(&path, &text).map_err(|e| e.to_string())?;
+                    println!("invite written to {} (one use)", path.display());
+                }
+                None => println!("{text}"),
+            }
+            if draw {
+                println!("{}", qr(&text)?);
+            }
+        }
+        MsgCommand::Accept { link, name } => {
+            let invite = Invite::parse(&read_arg(&link)?).map_err(e)?;
+            let name = name
+                .or_else(|| invite.from.clone())
+                .unwrap_or_else(|| "contact".into());
+            m.accept_invite(&invite, &name).map_err(e)?;
             println!("added {name}; they will see you once they read their messages");
         }
         MsgCommand::Name { name } => {

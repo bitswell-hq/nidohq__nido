@@ -43,6 +43,17 @@ pub trait RelayStore {
     /// Delete the mailbox and every message in it, so its id and write token
     /// stop working. Returns how many messages were dropped.
     fn delete_mailbox(&mut self, id: &MailboxId, read: &Token) -> Result<usize>;
+    /// Limit writes to the mailbox: at most `writes` more puts, none at or
+    /// after `until` (unix seconds). Needs the read token: only the owner
+    /// sets limits. Once a limit is reached a put is [`Error::UsedUp`] or
+    /// [`Error::Expired`].
+    fn limit_writes(
+        &mut self,
+        id: &MailboxId,
+        read: &Token,
+        writes: Option<u32>,
+        until: Option<u64>,
+    ) -> Result<()>;
     /// Drop every message older than [`RETENTION_SECS`]; returns how many.
     fn sweep(&mut self, now: u64) -> usize;
 }
@@ -53,6 +64,12 @@ struct Mailbox {
     write: TokenHash,
     next_seq: u64,
     messages: BTreeMap<u64, StoredMessage>,
+    /// Puts still allowed, if limited.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    writes_left: Option<u32>,
+    /// No puts at or after this time, if set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    writes_until: Option<u64>,
 }
 
 impl Mailbox {
@@ -116,6 +133,8 @@ impl RelayStore for MemoryRelayStore {
                         write: *write,
                         next_seq: 1,
                         messages: BTreeMap::new(),
+                        writes_left: None,
+                        writes_until: None,
                     },
                 );
                 Ok(())
@@ -144,6 +163,14 @@ impl RelayStore for MemoryRelayStore {
             });
         }
         let mb = self.mailbox(id)?;
+        if mb.writes_until.is_some_and(|until| now >= until) {
+            return Err(Error::Expired);
+        }
+        match mb.writes_left.as_mut() {
+            Some(0) => return Err(Error::UsedUp),
+            Some(n) => *n -= 1,
+            None => {}
+        }
         mb.expire(now);
         let seq = mb.next_seq;
         mb.next_seq += 1;
@@ -194,6 +221,22 @@ impl RelayStore for MemoryRelayStore {
             return Err(Error::Unauthorized);
         }
         Ok(self.mailboxes.remove(id).map_or(0, |m| m.messages.len()))
+    }
+
+    fn limit_writes(
+        &mut self,
+        id: &MailboxId,
+        read: &Token,
+        writes: Option<u32>,
+        until: Option<u64>,
+    ) -> Result<()> {
+        let mb = self.mailbox(id)?;
+        if !mb.read.matches(read) {
+            return Err(Error::Unauthorized);
+        }
+        mb.writes_left = writes;
+        mb.writes_until = until;
+        Ok(())
     }
 
     fn sweep(&mut self, now: u64) -> usize {
@@ -329,6 +372,35 @@ mod tests {
             Err(Error::NotFound)
         );
         assert_eq!(f.store.delete_mailbox(&f.id, &f.read), Err(Error::NotFound));
+    }
+
+    #[test]
+    fn a_write_limit_allows_that_many_puts_before_the_deadline() {
+        let mut f = fixture();
+        assert_eq!(
+            f.store.limit_writes(&f.id, &f.write, Some(1), Some(100)),
+            Err(Error::Unauthorized)
+        );
+        f.store
+            .limit_writes(&f.id, &f.read, Some(1), Some(100))
+            .unwrap();
+        assert_eq!(f.store.put(&f.id, &f.write, b"once".to_vec(), 10), Ok(1));
+        assert_eq!(
+            f.store.put(&f.id, &f.write, b"twice".to_vec(), 11),
+            Err(Error::UsedUp)
+        );
+        // The owner still reads what arrived.
+        assert_eq!(f.store.fetch_since(&f.id, &f.read, 0, 12).unwrap().len(), 1);
+
+        let mut g = fixture();
+        g.store
+            .limit_writes(&g.id, &g.read, None, Some(100))
+            .unwrap();
+        assert_eq!(g.store.put(&g.id, &g.write, b"in time".to_vec(), 99), Ok(1));
+        assert_eq!(
+            g.store.put(&g.id, &g.write, b"late".to_vec(), 100),
+            Err(Error::Expired)
+        );
     }
 
     #[test]

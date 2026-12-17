@@ -29,6 +29,7 @@ A mailbox is 32 random bytes. The relay stores `SHA-256(read token)` and
 | `POST /v1/mailboxes/{id}/ack` | `Bearer <read token>` | `{"up_to": n}` | 200 `{"deleted": k}`: messages with `seq ≤ n` are deleted |
 | `GET /health` | none | | 200 `{"ok": true, "service", "mail_domain"?}`; the Worker adds `"relay"`: `built-in` or `external` |
 | `DELETE /v1/mailboxes/{id}` | `Bearer <read token>` | | 200 `{"deleted": k}`: the mailbox and its `k` messages are gone; later writes get 404 |
+| `PUT /v1/mailboxes/{id}/limit` | `Bearer <read token>` | `{"writes"?: n, "until"?: t}` | 200 `{}`: at most `n` more writes, none at or after unix time `t`. Past either limit a write gets 410 `{"error": "... already used"}` or `{"error": "... expired"}`. Used for [invite links](inbox-invites.md). |
 
 Sequence numbers start at 1 and never repeat within a mailbox. A message never
 acknowledged is deleted 45 days after `received_at`.

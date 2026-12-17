@@ -35,7 +35,7 @@ uniffi::setup_scaffolding!();
 pub enum MessengerError {
     /// The contact removed you: messages to them are no longer delivered.
     CutOff(String),
-    /// The card was already used or withdrawn.
+    /// The card or invite was already used, withdrawn, or has expired.
     CardUsed(String),
     /// Text that is not a card, or a card that cannot be used.
     BadCard(String),
@@ -69,7 +69,7 @@ impl From<Error> for MessengerError {
         let m = e.to_string();
         match e {
             Error::CutOff(_) => Self::CutOff(m),
-            Error::CardUsed => Self::CardUsed(m),
+            Error::CardUsed | Error::InviteUsed | Error::InviteExpired => Self::CardUsed(m),
             Error::BadCard(_) => Self::BadCard(m),
             Error::BadName | Error::UnknownContact(_) | Error::DuplicateContact(_) => {
                 Self::Contact(m)
@@ -79,7 +79,9 @@ impl From<Error> for MessengerError {
                 | nido_inbox_core::Error::Unauthorized
                 | nido_inbox_core::Error::NotFound
                 | nido_inbox_core::Error::Conflict
-                | nido_inbox_core::Error::TooLarge { .. },
+                | nido_inbox_core::Error::TooLarge { .. }
+                | nido_inbox_core::Error::UsedUp
+                | nido_inbox_core::Error::Expired,
             ) => Self::Relay(m),
             Error::Core(_) | Error::Session(_) | Error::Storage(_) => Self::Local(m),
             Error::UnknownMessage(_) | Error::NotAllowed(_) | Error::NotConnected(_) => {

@@ -11,6 +11,10 @@ pub enum Error {
     BadCard(&'static str),
     /// The card was already answered, or its maker withdrew it.
     CardUsed,
+    /// Someone already used this invite link.
+    InviteUsed,
+    /// The invite link's deadline has passed.
+    InviteExpired,
     /// A contact name that is empty, too long, or has control characters.
     BadName,
     /// No contact by this name.
@@ -48,6 +52,8 @@ impl fmt::Display for Error {
                 "a contact name is 1 to 64 characters, no control characters"
             ),
             Error::CardUsed => write!(f, "this card was already used or withdrawn"),
+            Error::InviteUsed => write!(f, "this invite link was already used"),
+            Error::InviteExpired => write!(f, "this invite link has expired"),
             Error::UnknownContact(n) => write!(f, "no contact named {n}"),
             Error::DuplicateContact(n) => write!(f, "a contact named {n} already exists"),
             Error::CutOff(n) => write!(

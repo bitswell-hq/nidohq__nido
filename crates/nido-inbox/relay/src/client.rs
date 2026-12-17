@@ -30,6 +30,8 @@ fn read<T: DeserializeOwned>(resp: ureq::http::Response<ureq::Body>) -> Result<T
         401 | 403 => Err(Error::Unauthorized),
         404 => Err(Error::NotFound),
         409 => Err(Error::Conflict),
+        410 if text.contains("expired") => Err(Error::Expired),
+        410 => Err(Error::UsedUp),
         _ => {
             let msg = serde_json::from_str::<ErrorBody>(&text)
                 .map(|b| b.error)
@@ -168,6 +170,22 @@ impl MailboxClient for HttpMailbox {
             .send_json(&AckRequest { up_to })
             .map_err(transport)?;
         read::<AckResponse>(resp).map(|r| r.deleted)
+    }
+
+    fn limit_writes(
+        &self,
+        id: &MailboxId,
+        read_token: &Token,
+        writes: Option<u32>,
+        until: Option<u64>,
+    ) -> Result<()> {
+        let resp = self
+            .agent
+            .put(&self.mailbox_url(id, "/limit"))
+            .header("Authorization", &format!("Bearer {}", read_token.to_hex()))
+            .send_json(&WriteLimit { writes, until })
+            .map_err(transport)?;
+        read::<Empty>(resp).map(|_| ())
     }
 
     fn delete(&self, id: &MailboxId, token: &Token) -> Result<usize> {

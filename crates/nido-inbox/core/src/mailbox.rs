@@ -156,6 +156,20 @@ pub trait MailboxClient {
     /// Delete the mailbox and everything in it; returns how many messages
     /// were dropped.
     fn delete(&self, id: &MailboxId, read: &Token) -> Result<usize>;
+    /// Limit writes to a mailbox this side owns: at most `writes` more puts,
+    /// none at or after `until`. Clients for relays without write limits
+    /// refuse.
+    fn limit_writes(
+        &self,
+        _id: &MailboxId,
+        _read: &Token,
+        _writes: Option<u32>,
+        _until: Option<u64>,
+    ) -> Result<()> {
+        Err(Error::Transport(
+            "this relay client cannot limit writes".into(),
+        ))
+    }
 }
 
 /// A [`MailboxClient`] that talks to an in-process [`RelayStore`]: for tests
@@ -202,5 +216,15 @@ impl<S: RelayStore> MailboxClient for LocalMailbox<S> {
 
     fn delete(&self, id: &MailboxId, read: &Token) -> Result<usize> {
         self.with_store(|s| s.delete_mailbox(id, read))
+    }
+
+    fn limit_writes(
+        &self,
+        id: &MailboxId,
+        read: &Token,
+        writes: Option<u32>,
+        until: Option<u64>,
+    ) -> Result<()> {
+        self.with_store(|s| s.limit_writes(id, read, writes, until))
     }
 }

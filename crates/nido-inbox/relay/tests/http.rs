@@ -178,3 +178,42 @@ fn gateway_mode_seals_ten_messages_and_bounces_a_revoked_alias() {
     assert_eq!(unknown, r);
     relay.stop();
 }
+
+#[test]
+fn write_limits_over_http_refuse_a_second_put_and_a_late_one() {
+    let (relay, now) = start(None);
+    let client = HttpMailbox::new(&relay.url);
+    let mut rng = rng_from_seed([7; 32]);
+    let (id, read, write) = (
+        MailboxId::generate(&mut rng),
+        Token::generate(&mut rng),
+        Token::generate(&mut rng),
+    );
+    client.create(&id, &read.hash(), &write.hash()).unwrap();
+    let t = now.load(Ordering::SeqCst);
+    assert_eq!(
+        client.limit_writes(&id, &write, Some(1), Some(t + 100)),
+        Err(Error::Unauthorized)
+    );
+    client
+        .limit_writes(&id, &read, Some(1), Some(t + 100))
+        .unwrap();
+    assert_eq!(client.put(&id, &write, b"once"), Ok(1));
+    assert_eq!(client.put(&id, &write, b"twice"), Err(Error::UsedUp));
+
+    let (late, late_read, late_write) = (
+        MailboxId::generate(&mut rng),
+        Token::generate(&mut rng),
+        Token::generate(&mut rng),
+    );
+    client
+        .create(&late, &late_read.hash(), &late_write.hash())
+        .unwrap();
+    client
+        .limit_writes(&late, &late_read, None, Some(t + 100))
+        .unwrap();
+    now.store(t + 100, Ordering::SeqCst);
+    assert_eq!(client.put(&late, &late_write, b"late"), Err(Error::Expired));
+    assert_eq!(client.fetch_since(&id, &read, 0).unwrap().len(), 1);
+    relay.stop();
+}

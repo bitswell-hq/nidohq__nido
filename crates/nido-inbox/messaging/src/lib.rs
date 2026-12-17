@@ -24,6 +24,7 @@ pub mod card;
 pub mod chat;
 pub mod crypto;
 mod error;
+pub mod invite;
 pub mod link;
 pub mod messenger;
 pub mod olm;

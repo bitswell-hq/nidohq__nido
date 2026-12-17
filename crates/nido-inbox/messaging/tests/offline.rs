@@ -7,6 +7,7 @@ use std::sync::Arc;
 use nido_inbox_core::mailbox::LocalMailbox;
 use nido_inbox_core::relay::MemoryRelayStore;
 use nido_inbox_messaging::card::ContactCard;
+use nido_inbox_messaging::invite::Invite;
 use nido_inbox_messaging::messenger::Relay;
 use nido_inbox_messaging::{Error, Messenger};
 
@@ -23,6 +24,10 @@ struct World {
 
 impl World {
     fn new() -> Self {
+        Self::with_clock(clock)
+    }
+
+    fn with_clock(clock: fn() -> u64) -> Self {
         Self {
             dir: tempfile::tempdir().unwrap(),
             relay: Arc::new(LocalMailbox::new(MemoryRelayStore::new(), clock)),
@@ -203,4 +208,70 @@ fn junk_in_an_intro_mailbox_is_skipped_and_the_real_hello_still_lands() {
     assert_eq!(inbox.skipped, 1);
     assert_eq!(inbox.new_contacts, ["Alice"]);
     assert_eq!(texts(&inbox), ["hi"]);
+}
+
+fn real_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[test]
+fn an_invite_seeds_one_contact_and_the_relay_refuses_a_second_use() {
+    let w = World::with_clock(real_now);
+    let mut alice = w.open("alice");
+    alice.set_name(Some("alice")).unwrap();
+    let (mut bob, mut carol) = (w.open("bob"), w.open("carol"));
+    bob.set_name(Some("bob")).unwrap();
+
+    let link = alice.create_invite(real_now() + 600).unwrap().to_text();
+    let invite = Invite::parse(&link).unwrap();
+    assert_eq!(invite.from.as_deref(), Some("alice"));
+    bob.accept_invite(&invite, "alice").unwrap();
+    // Before Alice reads anything, the relay already refuses a second use.
+    assert_eq!(
+        carol.accept_invite(&invite, "alice"),
+        Err(Error::InviteUsed)
+    );
+    assert_eq!(
+        carol.add_contact(&invite.card, "alice"),
+        Err(Error::CardUsed)
+    );
+    assert!(carol.contacts().is_empty());
+
+    assert_eq!(alice.poll().unwrap().new_contacts, vec!["bob".to_string()]);
+    alice.send("bob", "welcome").unwrap();
+    assert_eq!(bob.poll().unwrap().messages[0].text, "welcome");
+    assert_eq!(alice.pending_cards(), 0);
+}
+
+#[test]
+fn the_relay_refuses_an_invite_after_its_deadline() {
+    // The relay's clock (1_800_000_000) is past the deadline; the joiner's
+    // is not, so its own check passes and the relay is what refuses.
+    let w = World::new();
+    let mut alice = w.open("alice");
+    let mut bob = w.open("bob");
+    let invite = alice.create_invite(real_now() + 600).unwrap();
+    assert!(!invite.expired(real_now()));
+    assert_eq!(
+        bob.accept_invite(&invite, "alice"),
+        Err(Error::InviteExpired)
+    );
+    assert!(bob.contacts().is_empty());
+    // Alice's next poll drops the dead invite.
+    assert_eq!(alice.pending_cards(), 1);
+    alice.poll().unwrap();
+    assert_eq!(
+        alice.pending_cards(),
+        1,
+        "the deadline has not passed by Alice's clock"
+    );
+    // The joiner refuses a link already past its time, by its own clock.
+    let old = Invite {
+        expires_at: real_now() - 1,
+        ..invite
+    };
+    assert_eq!(bob.accept_invite(&old, "alice"), Err(Error::InviteExpired));
 }
