@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use tiny_http::{Header, Method, Response, Server};
 
 use crate::grants::{check_contract, GrantLookup};
+use crate::oblivious::{self, ObliviousGateway};
 use crate::protocol::*;
 
 /// Seconds since the Unix epoch. Swappable so tests can move time.
@@ -71,6 +72,35 @@ struct State {
     push_gateway: Option<String>,
     /// Wake ids to ping once the request that queued them is answered.
     pending_wakes: Vec<String>,
+    /// Relay B: opens Oblivious HTTP requests (see [`Relay::with_oblivious_gateway`]).
+    oblivious: Option<ObliviousGateway>,
+    /// Relay A: forwards Oblivious HTTP requests here (see [`Relay::with_oblivious_relay`]).
+    forward_to: Option<String>,
+    access_log: Option<AccessLog>,
+}
+
+/// One line per request: the peer address, the method and the path (for an
+/// Oblivious HTTP request at relay B, the path inside it).
+#[derive(Clone)]
+struct AccessLog {
+    lines: Arc<Mutex<Vec<String>>>,
+    file: Option<PathBuf>,
+}
+
+impl AccessLog {
+    fn record(&self, line: String) {
+        if let Some(path) = &self.file {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(path)
+            {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+        self.lines.lock().expect("access log lock").push(line);
+    }
 }
 
 /// A relay (and optional gateway) ready to serve.
@@ -99,6 +129,9 @@ impl Relay {
                 grants: None,
                 push_gateway: None,
                 pending_wakes: Vec::new(),
+                oblivious: None,
+                forward_to: None,
+                access_log: None,
             },
         })
     }
@@ -119,6 +152,33 @@ impl Relay {
         self.state.push_gateway = Some(push_gateway.trim_end_matches('/').to_string());
         self
     }
+
+    /// Act as relay B of private fetch: serve an Oblivious HTTP key
+    /// configuration at `GET /v1/ohttp/keys` and open encapsulated mailbox
+    /// requests at `POST /v1/ohttp`, serving each as if it came directly.
+    pub fn with_oblivious_gateway(mut self) -> std::io::Result<Self> {
+        self.state.oblivious =
+            Some(ObliviousGateway::new().map_err(|e| std::io::Error::other(e.to_string()))?);
+        Ok(self)
+    }
+
+    /// Act as relay A of private fetch: pass `POST /v1/ohttp-relay` bodies
+    /// (and `GET /v1/ohttp-relay/keys`) to relay B at `gateway`, carrying
+    /// nothing of the client's request but its bytes.
+    pub fn with_oblivious_relay(mut self, gateway: &str) -> Self {
+        self.state.forward_to = Some(gateway.trim_end_matches('/').to_string());
+        self
+    }
+
+    /// Keep an access log (peer address, method, path) in memory, read with
+    /// [`RunningRelay::access_log`], and append it to `file` if given.
+    pub fn with_access_log(mut self, file: Option<PathBuf>) -> Self {
+        self.state.access_log = Some(AccessLog {
+            lines: Arc::new(Mutex::new(Vec::new())),
+            file,
+        });
+        self
+    }
 }
 
 /// A running server; dropping it does not stop it, [`RunningRelay::stop`]
@@ -127,9 +187,18 @@ pub struct RunningRelay {
     pub url: String,
     server: Arc<Server>,
     thread: Option<JoinHandle<()>>,
+    access_log: Option<AccessLog>,
 }
 
 impl RunningRelay {
+    /// The access log so far (empty unless [`Relay::with_access_log`]).
+    pub fn access_log(&self) -> Vec<String> {
+        self.access_log
+            .as_ref()
+            .map(|l| l.lines.lock().expect("access log lock").clone())
+            .unwrap_or_default()
+    }
+
     pub fn stop(mut self) {
         self.server.unblock();
         if let Some(t) = self.thread.take() {
@@ -155,15 +224,39 @@ pub fn spawn(addr: &str, relay: Relay) -> std::io::Result<RunningRelay> {
         .ok_or_else(|| std::io::Error::other("not an IP listener"))?;
     let host = addr.rsplit_once(':').map(|(h, _)| h).unwrap_or("127.0.0.1");
     let url = format!("http://{host}:{port}");
+    let forward_to = relay.state.forward_to.clone();
+    let access_log = relay.state.access_log.clone();
+    let log = access_log.clone();
     let state = Arc::new(Mutex::new(relay.state));
     let srv = server.clone();
     let thread = std::thread::spawn(move || {
         for mut request in srv.incoming_requests() {
+            let peer = request
+                .remote_addr()
+                .map(|a| a.to_string())
+                .unwrap_or_else(|| "-".into());
+            let method = request.method().clone();
+            let url = request.url().to_string();
+            let path = url.split('?').next().unwrap_or_default().to_string();
             let mut body = Vec::new();
             let limit = (MAX_BLOB_BYTES + 1) as u64;
             let read = request.as_reader().take(limit).read_to_end(&mut body);
-            let (status, json) = if read.is_err() {
-                (400, error_json("could not read body"))
+            let relayed = match (&forward_to, &method, path.as_str()) {
+                (Some(b), Method::Post, oblivious::RELAY_PATH) => Some((b, false)),
+                (Some(b), Method::Get, oblivious::RELAY_KEYS_PATH) => Some((b, true)),
+                _ => None,
+            };
+            let out = if read.is_err() {
+                Out::json(400, error_json("could not read body"))
+            } else if let Some((relay_b, keys)) = relayed {
+                // Relay A: no lock held while relay B answers.
+                let (status, bytes, content_type) = oblivious::forward(relay_b, keys, &body);
+                Out {
+                    status,
+                    body: bytes,
+                    content_type,
+                    note: format!(" forwarded {} bytes", body.len()),
+                }
             } else {
                 let auth = request
                     .headers()
@@ -171,20 +264,25 @@ pub fn spawn(addr: &str, relay: Relay) -> std::io::Result<RunningRelay> {
                     .find(|h| h.field.equiv("Authorization"))
                     .map(|h| h.value.as_str().to_string());
                 let mut st = state.lock().expect("relay state lock");
-                let reply = st.handle(request.method(), request.url(), auth.as_deref(), &body);
+                let reply = st.dispatch(&method, &url, auth.as_deref(), &body);
                 let wakes = std::mem::take(&mut st.pending_wakes);
-                if let (Some(url), false) = (st.push_gateway.clone(), wakes.is_empty()) {
-                    std::thread::spawn(move || send_wakes(&url, &wakes));
+                if let (Some(push), false) = (st.push_gateway.clone(), wakes.is_empty()) {
+                    std::thread::spawn(move || send_wakes(&push, &wakes));
                 }
                 reply
             };
-            let response = Response::from_string(json)
-                .with_status_code(status)
-                .with_header(
-                    "Content-Type: application/json"
-                        .parse::<Header>()
-                        .expect("static header"),
-                );
+            if let Some(log) = &access_log {
+                log.record(format!(
+                    "peer={peer} {method} {path}{} -> {}",
+                    out.note, out.status
+                ));
+            }
+            let header = format!("Content-Type: {}", out.content_type)
+                .parse::<Header>()
+                .expect("content type header");
+            let response = Response::from_data(out.body)
+                .with_status_code(out.status)
+                .with_header(header);
             let _ = request.respond(response);
         }
     });
@@ -192,6 +290,7 @@ pub fn spawn(addr: &str, relay: Relay) -> std::io::Result<RunningRelay> {
         url,
         server,
         thread: Some(thread),
+        access_log: log,
     })
 }
 
@@ -232,6 +331,25 @@ fn status_of(e: &Error) -> u16 {
 }
 
 type Reply = (u16, String);
+
+/// A response as sent, with a note for the access log.
+struct Out {
+    status: u16,
+    body: Vec<u8>,
+    content_type: &'static str,
+    note: String,
+}
+
+impl Out {
+    fn json(status: u16, json: String) -> Self {
+        Self {
+            status,
+            body: json.into_bytes(),
+            content_type: "application/json",
+            note: String::new(),
+        }
+    }
+}
 
 fn ok<T: Serialize>(status: u16, body: &T) -> Reply {
     (status, serde_json::to_string(body).expect("serialisable"))
@@ -290,6 +408,58 @@ impl State {
                 .map_err(|e| Error::Transport(format!("saving state: {e}")))?;
         }
         Ok(())
+    }
+
+    /// Every request but relay A's forwarding: Oblivious HTTP at relay B, or
+    /// the JSON API.
+    fn dispatch(&mut self, method: &Method, url: &str, auth: Option<&str>, body: &[u8]) -> Out {
+        let path = url.split('?').next().unwrap_or_default();
+        match (&self.oblivious, method, path) {
+            (Some(gw), Method::Get, oblivious::KEYS_PATH) => Out {
+                status: 200,
+                body: gw.keys().to_vec(),
+                content_type: oblivious::KEYS_TYPE,
+                note: String::new(),
+            },
+            (Some(_), Method::Post, oblivious::GATEWAY_PATH) => self.oblivious_request(body),
+            _ => {
+                let (status, json) = self.handle(method, url, auth, body);
+                Out::json(status, json)
+            }
+        }
+    }
+
+    /// Relay B: open the request, serve it as if it came directly, seal the
+    /// answer. The access log notes the inner method and path.
+    fn oblivious_request(&mut self, enc: &[u8]) -> Out {
+        let opened = self.oblivious.as_ref().expect("checked").open(enc);
+        let (inner, sealer) = match opened {
+            Ok(x) => x,
+            Err(e) => return Out::json(400, error_json(&e.to_string())),
+        };
+        let Ok(method) = inner.method.parse::<Method>() else {
+            return Out::json(400, error_json("unknown method"));
+        };
+        let (status, json) = self.handle(
+            &method,
+            &inner.path,
+            inner.authorization.as_deref(),
+            &inner.body,
+        );
+        let note = format!(
+            " inner {} {} -> {status}",
+            inner.method,
+            inner.path.split('?').next().unwrap_or_default()
+        );
+        match ObliviousGateway::seal(sealer, status, json.as_bytes()) {
+            Ok(sealed) => Out {
+                status: 200,
+                body: sealed,
+                content_type: oblivious::RESPONSE_TYPE,
+                note,
+            },
+            Err(e) => Out::json(500, error_json(&e.to_string())),
+        }
     }
 
     fn handle(&mut self, method: &Method, url: &str, auth: Option<&str>, body: &[u8]) -> Reply {

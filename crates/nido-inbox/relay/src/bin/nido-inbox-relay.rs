@@ -40,6 +40,16 @@ struct Args {
     /// lands in a mailbox that registered a wake id.
     #[arg(long)]
     push_gateway: Option<String>,
+    /// Private fetch, relay B: open Oblivious HTTP mailbox requests.
+    #[arg(long)]
+    oblivious_gateway: bool,
+    /// Private fetch, relay A: forward Oblivious HTTP requests to relay B at
+    /// this URL.
+    #[arg(long)]
+    oblivious_relay: Option<String>,
+    /// Append one line per request (peer, method, path) to this file.
+    #[arg(long)]
+    access_log: Option<PathBuf>,
 }
 
 fn main() {
@@ -59,6 +69,18 @@ fn main() {
     }
     if let Some(url) = &args.push_gateway {
         relay = relay.with_push(url);
+    }
+    if args.oblivious_gateway {
+        relay = relay.with_oblivious_gateway().unwrap_or_else(|e| {
+            eprintln!("nido-inbox-relay: {e}");
+            std::process::exit(1);
+        });
+    }
+    if let Some(b) = &args.oblivious_relay {
+        relay = relay.with_oblivious_relay(b);
+    }
+    if args.access_log.is_some() {
+        relay = relay.with_access_log(args.access_log.clone());
     }
     let running = spawn(&args.listen, relay).unwrap_or_else(|e| {
         eprintln!("nido-inbox-relay: cannot listen on {}: {e}", args.listen);

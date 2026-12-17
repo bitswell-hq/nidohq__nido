@@ -26,6 +26,8 @@ clap.workspace = true
 base64.workspace = true
 # Only to name a grant's ledger entry for Soroban RPC (`grants`).
 stellar-xdr = { version = "27.0.0", default-features = false, features = ["std"] }
+ohttp.workspace = true
+bhttp.workspace = true
 
 [dev-dependencies]
 nido-inbox-relay = { path = ".", features = ["test-stand-ins"] }

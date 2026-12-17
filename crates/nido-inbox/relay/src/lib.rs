@@ -6,5 +6,6 @@
 
 pub mod client;
 pub mod grants;
+pub mod oblivious;
 pub mod protocol;
 pub mod server;
