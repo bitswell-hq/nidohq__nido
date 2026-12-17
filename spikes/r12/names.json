@@ -1,0 +1,8 @@
+{
+  "_comment": "Stand-in name records. In Nido the record lives in the on-chain registry; this file plays the resolver's cache of it.",
+  "willem": { "atproto": { "did": "did:plc:q3n7v5wkx4c2m6rfyh4ztgpa" } },
+  "bob": { "atproto": { "did": "did:plc:b7pm2xk5yq4dgwz3n6lvr4ts" } },
+  "carol": { "atproto": { "did": "did:web:carol.example.net" } },
+  "alice": {},
+  "dora": { "atproto": { "did": "not-a-did" } }
+}
