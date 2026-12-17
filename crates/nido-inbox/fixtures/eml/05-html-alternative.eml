@@ -1,0 +1,17 @@
+From: Travel Co <trips@travel.example>
+To: alias@mail.nido.fyi
+Subject: Boarding pass for flight NX 204
+Message-ID: <fixture-05@example.com>
+Date: Thu, 17 Dec 2026 07:05:00 +0000
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b05"
+
+--b05
+Content-Type: text/plain; charset=utf-8
+
+Gate 14, seat 22A. Boarding 08:40.
+--b05
+Content-Type: text/html; charset=utf-8
+
+<p>Gate <b>14</b>, seat <b>22A</b>. Boarding 08:40.</p>
+--b05--
