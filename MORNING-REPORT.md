@@ -5,13 +5,16 @@ steps (each pointing into [MORNING.md](MORNING.md), which has the command,
 what success looks like and how to undo it), the demo, what to say about
 its limits, and what to decide in the meeting.
 
-**Version: first draft, 06:30.** The final version comes after the last merge
-and fills in the merged list and the commit to deploy.
+**Version: second draft, 07:30 UTC.** Nothing is merged into `nido-inbox` tonight, so
+you deploy from the kit's branch. [Section 7](#7-merge-order) gives the
+order for merging the open PRs, and [section 8](#8-integration-rehearsal)
+shows the rehearsal passing on all of them merged locally in that order.
 
 ## 1. What is ready
 
-Merged into `nido-inbox` on bitswell's fork: **nothing yet.** Merges start
-with the kit; this list will show each PR as it lands.
+Merged into `nido-inbox` on bitswell's fork: **nothing.** Every PR below is
+open. The kit, #147, contains #135, #137, #142 and #143, so it deploys on
+its own.
 
 | PR | What | State |
 |---|---|---|
@@ -38,15 +41,18 @@ for the deploy or the demo either; their findings are in REPORT.md.
 
 ## 2. What to deploy
 
-Deploy from **branch `nido-inbox`, commit `<filled in at 08:30>`**, the
-commit the last rehearsal passed on.
+Deploy from **branch `fm/p2p-morning-kit`, commit `7c548427`**, the head of
+[#147](https://github.com/bitswell-hq/nidohq__nido/pull/147). The rehearsal
+passes on a fresh clone of it.
 
-Until the merges land, the same code is on branch
-`fm/p2p-morning-kit-signin-act` (the kit with Sign in with Nido on top),
-where `scripts/morning-rehearsal.sh` passes all 14 steps.
+The optional final act (Sign in with Nido) is not in the kit. It comes from
+#148 and #150, on branch `fm/p2p-morning-kit-signin-act`. That branch is the
+kit plus those two PRs, and the rehearsal passes there too, step 10b
+included. If you plan to give the act, deploy from that branch instead: the
+Worker and the steps are the same.
 
 ```sh
-git fetch origin && git switch --detach <commit>
+git fetch origin && git switch --detach 7c548427
 scripts/morning-rehearsal.sh      # must end "all steps passed" before you touch Cloudflare
 ```
 
@@ -141,3 +147,100 @@ From [NAMES.md](NAMES.md), plus what tonight's work raised:
    names? An open record lets anyone who knows the name write; a gated one
    takes mail only from contacts the owner granted, one revocable grant each.
    Which should be the default?
+
+## 7. Merge order
+
+Every open PR against `nido-inbox`, in the order to merge them: the kit
+first (it contains #135, #137, #142 and #143, which close with it), then
+the spikes that add files only, then the stacked PRs, each after the PR it
+stacks on. #149 is the CI baseline and is not for merging.
+
+**Checks.** Five checks fail on `nido-inbox` itself, before any of this
+work: Scout (dkim-registry), Scout (email-guardian), Scout
+(enclave-image-registry), Scout (grant-signer) and E2E (fast UI + CDP).
+The baseline PR [#149](https://github.com/bitswell-hq/nidohq__nido/pull/149)
+changes nothing and shows the same failures. Its dkim-registry run is
+still queued; that check failed on every PR where it finished. Below,
+"baseline" counts those five. No finished check fails outside them.
+"Cancelled" and "queued" runs have not finished; they are re-run in
+merge order (states as of 07:20 UTC).
+
+**Conflicts.** Rows 1 to 25 merge cleanly in this order. Rows 26 to 36
+change the same files as PRs ahead of them, so each needs a merge from
+`nido-inbox` on its branch once the PRs named in its last column have
+landed. Row 37, this report, merges cleanly last.
+
+| # | PR | What | Stacks on | Checks | Before it merges |
+|---|---|---|---|---|---|
+| 1 | [#147](https://github.com/bitswell-hq/nidohq__nido/pull/147) | Morning kit: runbook, rehearsal, demo, fenced Cloudflare scripts, NAMES.md | #143 (contains #135, #137, #142, #143) | 12/18 pass, 5 baseline |  |
+| 2 | [#130](https://github.com/bitswell-hq/nidohq__nido/pull/130) | Spike r1: post-quantum sealing, HPKE over X-Wing | nido-inbox | 12/18 pass, 5 baseline |  |
+| 3 | [#131](https://github.com/bitswell-hq/nidohq__nido/pull/131) | Spike: root key wrapped by passkey PRF and recovery words | nido-inbox | 11/18 pass, 5 baseline, 1 cancelled |  |
+| 4 | [#132](https://github.com/bitswell-hq/nidohq__nido/pull/132) | Spike r10: yearly cost model for inbox mail | nido-inbox | 12/18 pass, 5 baseline |  |
+| 5 | [#133](https://github.com/bitswell-hq/nidohq__nido/pull/133) | Spike r4: per-app encryption keys through Sign in with Nido | nido-inbox | 11/18 pass, 5 baseline, 1 cancelled |  |
+| 6 | [#134](https://github.com/bitswell-hq/nidohq__nido/pull/134) | Spike r12: Nido names as Bluesky handles | nido-inbox | 11/18 pass, 5 baseline, 1 cancelled |  |
+| 7 | [#136](https://github.com/bitswell-hq/nidohq__nido/pull/136) | Spike r11: guardian recovery of the root key, Pedersen VSS | nido-inbox | 10/18 pass, 5 baseline, 2 cancelled |  |
+| 8 | [#138](https://github.com/bitswell-hq/nidohq__nido/pull/138) | Spike r13: SEP-2 federation for Nido names on testnet | nido-inbox | 10/18 pass, 5 baseline, 2 cancelled |  |
+| 9 | [#139](https://github.com/bitswell-hq/nidohq__nido/pull/139) | Spike r6: ID tokens and name records signed with ML-DSA-65 | nido-inbox | 9/18 pass, 2 baseline, 6 cancelled |  |
+| 10 | [#140](https://github.com/bitswell-hq/nidohq__nido/pull/140) | Spike r9: inbox mailbox ops mapped onto SimpleX SMP | nido-inbox | 9/18 pass, 4 baseline, 4 cancelled |  |
+| 11 | [#141](https://github.com/bitswell-hq/nidohq__nido/pull/141) | Spike r5: associated domains for iPhone passkeys, mocked | nido-inbox | 7/18 pass, 3 baseline, 7 cancelled |  |
+| 12 | [#146](https://github.com/bitswell-hq/nidohq__nido/pull/146) | Spike r7: hash-only STARK proof of an old Nido name | nido-inbox | 3/18 pass, 1 baseline, 13 cancelled |  |
+| 13 | [#158](https://github.com/bitswell-hq/nidohq__nido/pull/158) | Spike r15: Plonky3 STARK verifier as a Soroban contract | nido-inbox | 0/18 pass, 18 cancelled |  |
+| 14 | [#164](https://github.com/bitswell-hq/nidohq__nido/pull/164) | Spike r8: count flagged messages on the relay under TFHE | nido-inbox | 8/18 pass, 1 baseline, 8 queued |  |
+| 15 | [#144](https://github.com/bitswell-hq/nidohq__nido/pull/144) | Spike r3: local IMAP bridge that opens sealed inbox mail | #135 | 8/18 pass, 1 baseline, 8 cancelled |  |
+| 16 | [#145](https://github.com/bitswell-hq/nidohq__nido/pull/145) | Spike r2: per-alias forwarding to an existing inbox | #143 | 1/18 pass, 16 cancelled |  |
+| 17 | [#152](https://github.com/bitswell-hq/nidohq__nido/pull/152) | Spike: two-member openmls group over the inbox relay | #137 | 0/18 pass, 18 cancelled |  |
+| 18 | [#163](https://github.com/bitswell-hq/nidohq__nido/pull/163) | Outbound mail from aliases, design only (spec) | #137 | 10/18 pass, 2 baseline, 5 queued |  |
+| 19 | [#148](https://github.com/bitswell-hq/nidohq__nido/pull/148) | Sign in with Nido, end to end with Demo Notes | #143 | 0/18 pass, 18 cancelled |  |
+| 20 | [#150](https://github.com/bitswell-hq/nidohq__nido/pull/150) | Sign in with Nido as the demo's optional final act | #147, #148 | 0/18 pass, 18 cancelled |  |
+| 21 | [#156](https://github.com/bitswell-hq/nidohq__nido/pull/156) | Spike r14: sign in to a Matrix homeserver with Nido | #148 | 0/18 pass, 18 cancelled |  |
+| 22 | [#155](https://github.com/bitswell-hq/nidohq__nido/pull/155) | Inbox protocol spec draft v1, vectors from the code; REPORT.md across lanes | #147 | 0/18 pass, 18 cancelled |  |
+| 23 | [#161](https://github.com/bitswell-hq/nidohq__nido/pull/161) | Name records on testnet; look a contact up by name | #155 | 0/18 pass, 18 cancelled |  |
+| 24 | [#165](https://github.com/bitswell-hq/nidohq__nido/pull/165) | Name mailboxes gated by revocable write grants on testnet | #161 | 4/18 pass, 2 baseline, 11 queued |  |
+| 25 | [#169](https://github.com/bitswell-hq/nidohq__nido/pull/169) | A passkey Nido account owns the name record on testnet | #165 | 2/18 pass, 15 queued |  |
+| 26 | [#153](https://github.com/bitswell-hq/nidohq__nido/pull/153) | One-to-one messaging sessions over inbox mailboxes | #142 | 0/18 pass, 18 cancelled | conflicts: #148 (Cargo.toml members, SECURITY-SEAMS rows), #165 (Cargo.lock, derive.rs, inbox-relay.md) |
+| 27 | [#154](https://github.com/bitswell-hq/nidohq__nido/pull/154) | `nido-inbox msg` commands and a two-process messaging script | #153, #147 | 0/18 pass, 18 cancelled | as #153 |
+| 28 | [#170](https://github.com/bitswell-hq/nidohq__nido/pull/170) | One-use invite links that seed a first contact | #154 | 0/17 pass, 17 queued | as #153, and #165 (cli main.rs, relay.rs) |
+| 29 | [#157](https://github.com/bitswell-hq/nidohq__nido/pull/157) | UniFFI Messenger for the iOS and Android apps | #154 | 0/18 pass, 18 cancelled | as #153 |
+| 30 | [#160](https://github.com/bitswell-hq/nidohq__nido/pull/160) | SwiftUI and Compose shells over the Rust core | #157 | 0/18 pass, 18 cancelled | as #153 |
+| 31 | [#166](https://github.com/bitswell-hq/nidohq__nido/pull/166) | Replies, reactions, edits, deletes, receipts, disappearing messages | #160 | 1/18 pass, 16 queued | as #153 |
+| 32 | [#167](https://github.com/bitswell-hq/nidohq__nido/pull/167) | Post-quantum hybrid handshake behind SessionCrypto | #160 | 1/18 pass, 16 queued | as #153 |
+| 33 | [#171](https://github.com/bitswell-hq/nidohq__nido/pull/171) | Link a second device, with an encrypted history archive | #166 | 0/17 pass, 17 queued | as #153 |
+| 34 | [#168](https://github.com/bitswell-hq/nidohq__nido/pull/168) | MLS group chats over the relay, with invite links | #147 | 2/18 pass, 15 queued | conflicts: #148 and #153 (Cargo.toml, Cargo.lock), #165 (derive.rs, cli main.rs) |
+| 35 | [#159](https://github.com/bitswell-hq/nidohq__nido/pull/159) | Content-free wake-ups through a push gateway | #137 | 0/18 pass, 18 cancelled | conflicts: #153 (relay server.rs), #165 (relay server.rs and binary) |
+| 36 | [#162](https://github.com/bitswell-hq/nidohq__nido/pull/162) | Private fetch through a second relay | #137 | 0/18 pass, 18 cancelled | conflicts: #148, #153, #159, #165, #168 (Cargo files, relay server and binary) |
+| 37 | [#151](https://github.com/bitswell-hq/nidohq__nido/pull/151) | This morning report | #150 | 0/17 pass, 17 queued |  |
+
+## 8. Integration rehearsal
+
+The order above, proved locally: in a temporary clone, start from
+`nido-inbox` (`55122856`), merge each PR's head in turn, then run
+`scripts/morning-rehearsal.sh` on the result.
+
+- **Merged:** rows 1 to 25 and row 37, 26 PRs in all. Head `832c07a2`.
+- **Not merged (conflicts, see the table):** #153, #154, #170, #157, #160,
+  #166, #167, #171, #168, #159, #162.
+
+Result: **all 14 steps pass**, starting from a clone with no installed
+dependencies.
+
+| Step | What | Result |
+|---|---|---|
+| 0 | Preflight: doctor, builds, all test suites | PASS |
+| 1 | Snapshot the zone's DNS | PASS |
+| 2 | Deploy the gateway Worker | PASS |
+| 3 | Set secrets; /health ok | PASS |
+| 4 | Live check: check-gateway (replay and email paths) | PASS |
+| 4b | Optional: external relay (RELAY_URL) | PASS |
+| 5 | Turn on Email Routing for mail.nido.fyi | PASS |
+| 6 | DNS diff: only additions under mail.nido.fyi | PASS |
+| 7 | Meeting inbox, first alias, its routing rule | PASS |
+| 8 | Send a test mail to the alias | PASS |
+| 9 | Confirm the sealed blob arrives and opens | PASS |
+| 10 | Rehearse the demo (live, passkey, test key, offline) | PASS |
+| 10b | Optional final act: Sign in with Nido | PASS |
+| 11 | Teardown back to the snapshot | PASS |
+
+The same rehearsal also passes on its own on a fresh clone of each deploy
+source: the kit (`7c548427`, steps 0 to 11) and the kit with Sign in with
+Nido (`6d4e3dcb`, steps 0 to 11 with 10b).
+
