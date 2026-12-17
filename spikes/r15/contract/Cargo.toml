@@ -1,0 +1,32 @@
+[package]
+name = "r15-stark-verifier"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+soroban-sdk = { workspace = true, features = ["alloc"] }
+p3-air.workspace = true
+p3-baby-bear.workspace = true
+p3-challenger.workspace = true
+p3-commit.workspace = true
+p3-dft.workspace = true
+p3-field.workspace = true
+p3-fri.workspace = true
+p3-matrix.workspace = true
+p3-merkle-tree.workspace = true
+p3-symmetric.workspace = true
+p3-uni-stark.workspace = true
+postcard.workspace = true
+
+[features]
+default = ["poseidon2", "width-probe"]
+# The Poseidon2 entry point.
+poseidon2 = []
+# The wide-trace entry point, for measuring cost against trace width.
+# With both off, the contract is the one-statement SHA-256 verifier.
+width-probe = []

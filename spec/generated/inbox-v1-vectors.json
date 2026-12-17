@@ -1,0 +1,97 @@
+{
+  "constants": {
+    "default_mail_domain": "mail.nido.fyi",
+    "envelope_magic": "NIB1",
+    "key_bundle_version": 1,
+    "max_blob_bytes": 2097152,
+    "max_local_part_bytes": 64,
+    "max_mail_bytes": 1500000,
+    "protocol_label": "nido-inbox/v1",
+    "retention_seconds": 3888000
+  },
+  "derivation": {
+    "alias_hpke_ikm": "45e44fe9d4e723ef4c36535bfda1a9371a89d8ab5c1afe244560ab39cd78b9ca",
+    "alias_public_key": "720f240ad4d536533ec2d2af3342c767deaf7cb717ec69ce903241f4c43e5f55",
+    "mailbox_read_token": "5cd85b7d88987daaac05ca0e5ba08d116892a97a29bf35cd5f64d7090f02f125",
+    "mailbox_read_token_hash": "aaf2449691224b281dbc0db5bb3808f7765d655699dd0849e38cf8a162f42312",
+    "state_key": "5ab21caf89d411f376583a50f251427d084dc334acec62da890149fbad5c5ba7"
+  },
+  "envelope": {
+    "aad": "quiet-otter-42@mail.nido.fyi",
+    "encapsulated_key": "b183fae96620f1dc03ecd9c53a23d7eb5ac33d07ff3edc71502739d9e0ba213b",
+    "hex": "4e494231b183fae96620f1dc03ecd9c53a23d7eb5ac33d07ff3edc71502739d9e0ba213bad7397e0354af1e2fba245c52e99b523d3abeddf508bdd69ad121bbfd7e9f608708f517826a5947d18c9ebc5232d973e47c9e146c75313e46867c73d7d425b6e80c4b7b767272fce9db5331fd62a70359294d1208e5026b5eb316f98a9b6e21cd33bdc6615a2ef58ea5615f0f5f6f7de4e9d4822d3e2f252358acb0e1830fd5c1f1063b73301815b3574a2df1c8eb14f4d6269e60f0de586b872c877e4d7a4ff2956be0cd8ce11ad3a8a41a4a303e204e1f64fe033c489d0b0e97cb57a9ececbd819df36c6928ef944dd623bb4e675a73d7fdc7a8ab21f21",
+    "hpke_info": "nido-inbox/v1/mail",
+    "length": 252
+  },
+  "gateway": {
+    "route": {
+      "mailbox_id": "37fbb6b2a80434b4703cc7e024e0d86076680c86ff113c814d94757b27b318e2",
+      "public_key": "720f240ad4d536533ec2d2af3342c767deaf7cb717ec69ce903241f4c43e5f55",
+      "status": "active"
+    },
+    "write_token": "ca9488e95cf160e0268945e36a08c03b7fbabd568e7a0d5f39faf1c2e02ced73",
+    "write_token_hash": "f089038e40eda76b4fba2edf25e38b29d4f3b3de78ed98cf9e3cfa2db9462395"
+  },
+  "inputs": {
+    "alias_address": "quiet-otter-42@mail.nido.fyi",
+    "gateway_key": "6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b",
+    "mail": "From: Shop <shop@example.com>\r\nTo: quiet-otter-42@mail.nido.fyi\r\nSubject: Your order #1042 has shipped\r\nMessage-ID: <vector-1@example.com>\r\nDate: Thu, 17 Dec 2026 07:00:00 +0000\r\n\r\nIt is on its way.\r\n",
+    "mailbox_id": "37fbb6b2a80434b4703cc7e024e0d86076680c86ff113c814d94757b27b318e2",
+    "prf_secret": "4242424242424242424242424242424242424242424242424242424242424242",
+    "recovery_key_display": "1f6b-b082-f717-d54c-45c2-3b3a-7d33-3c27-b903-12f7-a882-7ad6-ff74-a51b-9e70-983f"
+  },
+  "key_custody": {
+    "key_bundle": {
+      "by_passkey": {
+        "ciphertext": "edcd39db9bca07bb6dba338b7f1e7571328920f988bebe086dfd51f98b084b4883fd127c33dd6bcf7fffaa043821992c",
+        "nonce": "b1b98dcdccd8eb9a20587ef6042392f03029c8f432abba8f"
+      },
+      "by_recovery": {
+        "ciphertext": "cb0b2cb08f48449ab519f329bf21bf131340eb0040b57969d73ef7c9557c550c1d89b641509a19ceec0675dd7fd7dd11",
+        "nonce": "a919f2df0220bb3dd2a6706b05abfe461de3089795cd9a58"
+      },
+      "prf_salt": "2a107a9d443f61f01ccfd3e697954d9e8b4b11c3fa04023b95ee9f90c3ef90ba",
+      "version": 1
+    },
+    "passkey_wrapping_key": "9f3c98ddcb414ef5b6cecbb64882697a4ebf46779a0dcd6a6ebfb4a1e36e95ed",
+    "recovery_wrapping_key": "f016a7cedf8b168b43cf4d54abb9df7020db2bd87d1975485dba5c6d66c57666",
+    "root_key": "3d237cd371514aeb3a0dfac6959bf7bb74df7986b6037e534c2e95833769029c"
+  },
+  "local_state": {
+    "plaintext": {
+      "aliases": [
+        {
+          "address": {
+            "domain": "mail.nido.fyi",
+            "local": "quiet-otter-42"
+          },
+          "created_at": 1797480000,
+          "label": "a shop",
+          "mailbox_id": "37fbb6b2a80434b4703cc7e024e0d86076680c86ff113c814d94757b27b318e2",
+          "read_up_to": 0,
+          "status": "active"
+        }
+      ]
+    },
+    "sealed": "e5505f6fd5beef8d8709bde8f04f87c6420c56bb5381f482c970979b29a2605d782a7b2c82028e3ab6b9fdcd2dd5c8a16eac704ed9df3be0c0c91da009d7d1c0b0b8211b18609823effceb8991192163caa8b1c49ef06f194f34001b698e1a79f3191cf745256737c3206a60ee45be21e30f7bf4c2e5700ca8a2fc93878a9daa4d29598d3f62eced1a414332c36476871dffc1428834e6ca2daee748570ef4e70de12572f5686cf93b32179025a96de3493d6ca38a20ac1c035e6cab46388c8e40f364fda0a28e0fe5d60ea224fff7f484c3c4b2681674e7116910cded55d80315df52471f8410aae81cb696ec53b4f7ed3653898af3d392fed7a2f3dde5feb3490a8d76622133ad76866f40001722"
+  },
+  "name_record": {
+    "aad": "nido-inbox/v1/name/willem",
+    "envelope_hex": "4e4942318f3b768645f43bf2528e37bff25b18f7ae0ae70847ec9c751ebfed02c15dfc011a9d144d7c14207f62f8f53fd4aef48952ead12dd0b0f9eb5a6109f48370e96bc59170bdabebe1a906d0ae4cf652dbcc6ce0da2aa01967b946294f62b395ab5a7bf576ab2042",
+    "mail": "From: a friend\r\nSubject: found you by name\r\n\r\nHello.\r\n",
+    "mailbox_id": "d0e8b0f0f5102486a6391941cb68b8ea3035fc9b7785b10c82caf60894f8394c",
+    "record": {
+      "mailbox": "d0e8b0f0f5102486a6391941cb68b8ea3035fc9b7785b10c82caf60894f8394c",
+      "name": "willem",
+      "public_key": "9facb935da5c0bb13c5c9521299fdf60af82f75ad7e98010364959673b1b0b27",
+      "relay": "https://relay.example",
+      "v": 1,
+      "write_token": "65954e1a59ed933b8b89f95ff9aa3c10cf1d83496f60b12442e6eb79805b8dda"
+    },
+    "record_bytes_utf8": "{\"v\":1,\"name\":\"willem\",\"relay\":\"https://relay.example\",\"mailbox\":\"d0e8b0f0f5102486a6391941cb68b8ea3035fc9b7785b10c82caf60894f8394c\",\"public_key\":\"9facb935da5c0bb13c5c9521299fdf60af82f75ad7e98010364959673b1b0b27\",\"write_token\":\"65954e1a59ed933b8b89f95ff9aa3c10cf1d83496f60b12442e6eb79805b8dda\"}",
+    "write_token": "65954e1a59ed933b8b89f95ff9aa3c10cf1d83496f60b12442e6eb79805b8dda",
+    "write_token_hash": "f8d2881f5bd5d90cbaf3a42d6bdb285b428d99cac9c59d998c7b9c0d485e2b44"
+  },
+  "note": "Generated by crates/nido-inbox/core/tests/spec_vectors.rs from fixed inputs. Test data only: never use these keys.",
+  "protocol": "nido-inbox/v1"
+}

@@ -1,0 +1,25 @@
+[package]
+name = "nido-imap-bridge"
+description = "Spike: a local IMAP server that opens sealed Nido inbox mail on the fly, as Proton Bridge does."
+version = "0.0.0"
+edition = "2021"
+license = "Apache-2.0"
+publish = false
+
+# Standalone: not part of the repository's workspaces.
+[workspace]
+
+[features]
+default = []
+# The demo's seeded root key and in-memory relay. Weakens security: never on
+# in a release build.
+test-stand-ins = ["nido-inbox-core/test-stand-ins"]
+
+[dependencies]
+nido-inbox-core = { path = "../../crates/nido-inbox/core" }
+subtle = "2.6"
+zeroize = "1.8"
+
+[[test]]
+name = "imap"
+required-features = ["test-stand-ins"]

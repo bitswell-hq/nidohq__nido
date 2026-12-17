@@ -1,0 +1,59 @@
+{
+  "ok": true,
+  "browser": "chromium 148.0.7778.96",
+  "origin": "http://localhost:52479",
+  "salt": "nido/root-wrap/v1",
+  "prfHex": "50d47ef8526cd6bd0bdbec4d97fb0bb612987a4686672631efe0ecc915368fb5",
+  "newPrfHex": "05abe9faad7bc4c0939d5b8df5b0d59417a2d3fd6e365df5180a7950fe778b7b",
+  "checks": [
+    {
+      "name": "register: PRF enabled on the new passkey",
+      "ok": true,
+      "detail": {
+        "credentialId": "meLKhMJwrRpQvDJKr14_LptGMCNkech8vNWx4lSzTJ4",
+        "prfEnabled": true
+      }
+    },
+    {
+      "name": "prf: output is 32 bytes",
+      "ok": true,
+      "detail": "50d47ef8526cd6bd0bdbec4d97fb0bb612987a4686672631efe0ecc915368fb5"
+    },
+    {
+      "name": "prf: same salt twice gives the same output",
+      "ok": true
+    },
+    {
+      "name": "prf: different salt gives a different output",
+      "ok": true
+    },
+    {
+      "name": "prf: first/second in one assertion match the separate reads",
+      "ok": true
+    },
+    {
+      "name": "authenticator holds exactly one credential",
+      "ok": true
+    },
+    {
+      "name": "deleted passkey: assertion no longer yields a PRF output",
+      "ok": true,
+      "detail": {
+        "ok": false,
+        "reason": "NotAllowedError"
+      }
+    },
+    {
+      "name": "replacement passkey: PRF enabled",
+      "ok": true
+    },
+    {
+      "name": "replacement passkey: same salt twice gives the same output",
+      "ok": true
+    },
+    {
+      "name": "replacement passkey: output differs from the deleted one",
+      "ok": true
+    }
+  ]
+}

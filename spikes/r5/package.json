@@ -1,0 +1,12 @@
+{
+  "name": "nido-spike-r5-associated-domains",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "validate": "node validate.mjs",
+    "test": "node --test test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "4.175.0"
+  }
+}
