@@ -1,0 +1,31 @@
+# nido-inbox-gateway: Email Worker for the shared alias domain mail.nido.fyi.
+#
+# Email Routing's catch-all rule for the mail subdomain sends every message
+# here (see MORNING.md). The HTTP API (relay + admin) is served on the
+# workers.dev hostname only: no route on the nido.fyi zone.
+#
+# Secrets (wrangler secret put, never in this file):
+#   ADMIN_TOKEN  64 hex chars: bearer token for alias changes and replays
+#                (stand-in for a Perch grant check)
+#   GATEWAY_KEY  64+ hex chars: the key mailbox write tokens derive from
+name = "nido-inbox-gateway"
+main = "src/worker.js"
+compatibility_date = "2025-09-01"
+workers_dev = true
+
+[vars]
+MAIL_DOMAIN = "mail.nido.fyi"
+# Optional: store sealed mail on an external relay instead of the built-in
+# Durable Object. Leave unset for the built-in relay.
+# RELAY_URL = "https://relay.example"
+
+[[durable_objects.bindings]]
+name = "INBOX"
+class_name = "InboxStore"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["InboxStore"]
+
+[observability]
+enabled = true
