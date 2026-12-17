@@ -5,7 +5,7 @@ steps (each pointing into [MORNING.md](MORNING.md), which has the command,
 what success looks like and how to undo it), the demo, what to say about
 its limits, and what to decide in the meeting.
 
-**Version: third draft, 07:54 UTC.** Nothing is merged into `nido-inbox`
+**Version: third draft, 08:00 UTC.** Nothing is merged into `nido-inbox`
 tonight, so you deploy from the kit's branch. To merge the overnight work,
 [section 7](#7-merge-order) recommends two PRs:
 [#174](https://github.com/bitswell-hq/nidohq__nido/pull/174), which brings
@@ -156,6 +156,16 @@ From [NAMES.md](NAMES.md), plus what tonight's work raised:
    names? An open record lets anyone who knows the name write; a gated one
    takes mail only from contacts the owner granted, one revocable grant each.
    Which should be the default?
+
+**Open items, not needed for the demo:**
+
+- **The upstream re-cut is built but not on the fork.** It is 23
+  `upstream/*` branches, indexed by
+  [#176](https://github.com/bitswell-hq/nidohq__nido/pull/176). Pushing
+  them needs a credential with the `workflow` scope, because upstream
+  `main`'s own commits change `.github/workflows`. None of the 23 branches
+  changes `.github` itself. The push is one prepared command
+  (`push-upstream-stack.sh`, kept outside the repo), waiting for approval.
 
 ## 7. Merge order
 
