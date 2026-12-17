@@ -13,8 +13,8 @@
 
 mod check;
 mod home;
-mod name;
 mod msg;
+mod name;
 mod send;
 
 use std::path::PathBuf;
