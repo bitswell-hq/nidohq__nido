@@ -180,7 +180,10 @@ hash (`mailbox-read`, as for an alias) and the hash of the name write token.
 construction. `set(owner, record)` and `clear(owner)` need the owner's
 authorization; `lookup(name)` asks the registry who owns the name and returns
 that owner and their record. Records are kept by owner address, not by name,
-so a transferred or released name stops returning the old holder's record.
+so a transferred or released name stops returning the old holder's record. The owner is any address. A Nido account authorizes these calls with its
+passkey through a Perch rule for the contract (a `CallContract` context rule
+added by a policy document), not through its `admin` rule, which covers only
+calls on the account itself.
 
 **Gated mailboxes.** The owner makes a random write token per contact, records
 `grant(owner, mailbox id, SHA-256(token))` in the contract, and hands the
