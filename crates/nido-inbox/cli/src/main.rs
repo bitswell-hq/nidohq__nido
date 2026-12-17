@@ -9,9 +9,11 @@
 //! nido-inbox name publish willem --hex     # the record to put on chain
 //! nido-inbox name send --record <hex> --text "found you by name"
 //! nido-inbox msg card --qr
+//! nido-inbox group create climbing --as alice
 //! ```
 
 mod check;
+mod group;
 mod home;
 mod msg;
 mod name;
@@ -110,6 +112,11 @@ enum Command {
         #[command(subcommand)]
         command: msg::MsgCommand,
     },
+    /// Group chats: create, invite, add, remove, send, read.
+    Group {
+        #[command(subcommand)]
+        command: group::GroupCommand,
+    },
     /// Send .eml files to an alias through a gateway, as Email Routing would.
     Send {
         /// The alias address to deliver to.
@@ -157,7 +164,7 @@ enum AliasCommand {
     },
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -227,6 +234,7 @@ fn run(home: &Home, command: Command) -> Res<()> {
             test_key,
         } => recover(home, &recovery_key, test_key),
         Command::Msg { command } => msg::run(home, command),
+        Command::Group { command } => group::run(home, command),
         Command::Send {
             to,
             via,

@@ -3,7 +3,7 @@
 # root Cargo.toml excludes this directory, as it does crates/agent-host).
 [workspace]
 resolver = "2"
-members = ["core", "relay", "gateway-wasm", "cli", "signin", "messaging", "ffi"]
+members = ["core", "relay", "gateway-wasm", "cli", "signin", "messaging", "ffi", "groups"]
 
 [workspace.package]
 version = "0.1.0"
@@ -29,6 +29,7 @@ base64 = "0.22"
 subtle = { version = "2.6", default-features = false }
 nido-inbox-relay = { path = "relay" }
 nido-inbox-messaging = { path = "messaging" }
+nido-inbox-groups = { path = "groups" }
 tiny_http = "0.12"
 ureq = { version = "3.2", default-features = false, features = ["rustls", "json"] }
 clap = { version = "4.5", features = ["derive", "env"] }

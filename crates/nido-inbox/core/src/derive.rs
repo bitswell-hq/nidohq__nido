@@ -4,6 +4,7 @@
 //! |-----|-----------|
 //! | Alias HPKE key pair (input keying material for RFC 9180 `DeriveKeyPair`) | `nido-inbox/v1/alias-hpke` ‖ mailbox id |
 //! | Mailbox read token | `nido-inbox/v1/mailbox-read` ‖ mailbox id |
+//! | Group state key (MLS groups, invites) | `nido-inbox/v1/groups-state` |
 //! | Local state key | `nido-inbox/v1/state` |
 //! | Name mailbox write token (see [`crate::name`]) | `nido-inbox/v1/name-write` ‖ mailbox id |
 //! | Messaging state key (Olm account, sessions, contacts) | `nido-inbox/v1/messaging-state` |
@@ -48,6 +49,11 @@ pub(crate) fn expand_for(root: &RootKey, label: &str, context: &[u8]) -> [u8; 32
     expand(root, label, context)
 }
 
+/// The key the group state (MLS keys and groups, invites) is sealed with.
+pub fn groups_state_key(root: &RootKey) -> [u8; 32] {
+    expand(root, "groups-state", &[])
+}
+
 /// The key the local state file is sealed with.
 pub(crate) fn state_key(root: &RootKey) -> [u8; 32] {
     expand(root, "state", &[])
@@ -90,6 +96,7 @@ mod tests {
         );
 
         assert_ne!(state_key(&root), messaging_state_key(&root));
+        assert_ne!(state_key(&root), groups_state_key(&root));
 
         let other_root = RootKey::generate(&mut rng);
         assert_ne!(

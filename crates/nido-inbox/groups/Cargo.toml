@@ -1,0 +1,25 @@
+[package]
+name = "nido-inbox-groups"
+description = "Nido group messaging: MLS groups (openmls) over inbox mailboxes, with invite links, adds, removes and a sealed local state."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nido-inbox-core = { workspace = true, features = ["os-rng"] }
+# MLS (RFC 9420). Pinned: the sealed state holds openmls' storage values, so
+# an upgrade is a deliberate, tested step.
+openmls = "=0.9.2"
+openmls_rust_crypto = "=0.6.0"
+openmls_basic_credential = "=0.6.0"
+openmls_traits = "=0.6.0"
+chacha20poly1305.workspace = true
+zeroize.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+nido-inbox-relay.workspace = true
