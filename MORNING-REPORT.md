@@ -23,8 +23,17 @@ with the kit; this list will show each PR as it lands.
 | [#148](https://github.com/bitswell-hq/nidohq__nido/pull/148) | Sign in with Nido, end to end with Demo Notes | open |
 | [#150](https://github.com/bitswell-hq/nidohq__nido/pull/150) | Sign in with Nido as the demo's optional final act | open |
 
-The research spikes (#130 to #134, #136, #138 to #141, #144 to #146) are
-not needed for the deploy or the demo; their findings are in REPORT.md.
+Also ready, not needed for the deploy or the demo:
+
+| PR | What | State |
+|---|---|---|
+| [#155](https://github.com/bitswell-hq/nidohq__nido/pull/155) | Inbox protocol spec, draft v1, with vectors generated from the code; REPORT.md across every lane | open |
+| [#161](https://github.com/bitswell-hq/nidohq__nido/pull/161) | Name records on testnet: look a contact up by Nido name instead of a card | open |
+| [#165](https://github.com/bitswell-hq/nidohq__nido/pull/165) | Writes to a name's mailbox gated by grants on testnet; revoking one stops that contact | open |
+
+Messaging work from another lane (#152 to #154, #157) and the research
+spikes (#130 to #134, #136, #138 to #141, #144 to #146, #156) are not needed
+for the deploy or the demo either; their findings are in REPORT.md.
 
 ## 2. What to deploy
 
@@ -96,7 +105,8 @@ MORNING.md):
   is the next rung.
 - **Delivery credential.** The gateway holds one key from which it derives
   every mailbox's write token, so the gateway can deliver to any mailbox it
-  routes. Per-sender revocable grants replace this in the design.
+  routes. Per-sender revocable grants replace this in the design; #165
+  shows them on testnet for mailboxes published next to a Nido name.
 - **Unlocking.** The demo inbox opens with a labelled test key, and every
   command prints a TEST KEY banner. The passkey path works in the CLI and in
   Sign in with Nido (a virtual or localhost passkey), but no app yet hands a
@@ -126,3 +136,7 @@ From [NAMES.md](NAMES.md), plus what tonight's work raised:
    and a 1.2 KB alias key. Make it the default now or later?
 7. **Replies from aliases:** out of scope today, and it decides SPF, DKIM
    and DMARC for the mail domain.
+8. **Contact by name** (#161, #165): publish an inbox record next to Nido
+   names? An open record lets anyone who knows the name write; a gated one
+   takes mail only from contacts the owner granted, one revocable grant each.
+   Which should be the default?
