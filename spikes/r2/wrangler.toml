@@ -1,0 +1,19 @@
+# Local only (wrangler dev): the gateway plus per-alias forwarding. No routes.
+name = "nido-spike-r2-forward"
+main = "worker.js"
+compatibility_date = "2025-09-01"
+
+[vars]
+MAIL_DOMAIN = "mail.nido.fyi"
+
+[[durable_objects.bindings]]
+name = "INBOX"
+class_name = "InboxStore"
+
+[[durable_objects.bindings]]
+name = "FORWARDS"
+class_name = "ForwardTable"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["InboxStore", "ForwardTable"]

@@ -1,0 +1,4 @@
+# The one addition the live site needs, beside the file itself: Pages serves an
+# extensionless file as application/octet-stream, and Apple wants JSON.
+/.well-known/apple-app-site-association
+  Content-Type: application/json

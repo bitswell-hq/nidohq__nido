@@ -1,0 +1,11 @@
+{
+  "name": "nido-spike-r13-federation",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "devDependencies": {
+    "@stellar/stellar-sdk": "15.1.0"
+  }
+}

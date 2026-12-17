@@ -1,0 +1,8 @@
+{"svc":"demo-notes","event":"listening","url":"http://localhost:13000","issuer":"http://localhost:18787/"}
+{"svc":"demo-notes","event":"login_redirect"}
+{"svc":"demo-notes","event":"signed_in","hidden_email":true}
+{"svc":"demo-notes","event":"mail_sent","subject":"Welcome to Demo Notes","outcome":"delivered"}
+{"svc":"demo-notes","event":"refresh_ok"}
+{"svc":"demo-notes","event":"refresh_failed","error":"invalid_grant"}
+{"svc":"demo-notes","event":"mail_sent","subject":"Your notes","outcome":"rejected","reason":"5.1.1 Address does not exist"}
+{"svc":"demo-notes","event":"login_redirect"}
