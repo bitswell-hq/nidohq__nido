@@ -1,0 +1,19 @@
+{
+  "header": {
+    "alg": "ES256",
+    "kid": "test-3938df524837",
+    "typ": "JWT"
+  },
+  "payload": {
+    "email": "rustic-swan-56@mail.nido.fyi",
+    "email_verified": true,
+    "nido_hidden_email": true,
+    "auth_time": 1797489055,
+    "nonce": "S1bj_Jc7x8X5p5grIF2sD8MRPRcNxeSCAjHiQEOwcWc",
+    "iss": "http://localhost:18787",
+    "sub": "0t-ke9ozkurhluosTnEP2sHV3bUnIUqdS4CKLY2uwz0",
+    "aud": "demo-notes",
+    "iat": 1797489055,
+    "exp": 1797489655
+  }
+}

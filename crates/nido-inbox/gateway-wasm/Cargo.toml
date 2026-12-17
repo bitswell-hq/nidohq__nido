@@ -1,0 +1,16 @@
+[package]
+name = "nido-inbox-gateway-wasm"
+description = "The inbox core's gateway functions as a plain WebAssembly module for the Cloudflare Email Worker."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# No OS randomness: the Worker passes a fresh seed from crypto.getRandomValues.
+nido-inbox-core.workspace = true
+serde_json.workspace = true
+hex.workspace = true

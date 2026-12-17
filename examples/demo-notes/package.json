@@ -1,0 +1,12 @@
+{
+  "name": "demo-notes",
+  "private": true,
+  "type": "module",
+  "description": "Demo Notes: a made-up third-party app that signs users in with Nido through a stock OpenID Connect client.",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "openid-client": "^6.9.1"
+  }
+}

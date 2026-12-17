@@ -1,0 +1,13 @@
+[
+  {
+    "sealed_for": "rustic-swan-56@mail.nido.fyi",
+    "mailbox_id": "757af15c9100c0f6fa76d6dabb360b98046e463a5953c8c9e83b96295393c3bb",
+    "seq": 1,
+    "sealed_bytes": 403,
+    "from": "Demo Notes <hello@demo-notes.example>",
+    "to": "rustic-swan-56@mail.nido.fyi",
+    "subject": "Welcome to Demo Notes",
+    "body": "Thanks for signing up. Your notes are ready whenever you are.\n\n- The Demo Notes team",
+    "sealed_has_plaintext": false
+  }
+]
