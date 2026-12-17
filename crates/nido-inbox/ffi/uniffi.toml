@@ -1,0 +1,8 @@
+[bindings.swift]
+module_name = "NidoInbox"
+ffi_module_name = "NidoInboxFFI"
+ffi_module_filename = "NidoInboxFFI"
+
+[bindings.kotlin]
+package_name = "fyi.nido.inbox"
+cdylib_name = "nido_inbox_ffi"
