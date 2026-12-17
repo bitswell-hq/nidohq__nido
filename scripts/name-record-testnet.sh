@@ -6,11 +6,18 @@
 #   scripts/name-record-testnet.sh --own-registry  # a fresh registry instance
 #   scripts/name-record-testnet.sh --keep          # leave the name and record up
 #   scripts/name-record-testnet.sh --gated         # writes need a grant on chain
+#   scripts/name-record-testnet.sh --nido-account  # a Nido account owns it all
 #
 # With --gated the record publishes no write token: the owner grants each
 # contact a token of their own on chain, the relay checks the grant over
 # Soroban RPC before taking a message, and revoking one contact's grant stops
 # their delivery while the other contact's still lands.
+#
+# With --nido-account the owner is a Nido account (a C address minted by
+# Nido's testnet factory) holding a TEST-ONLY passkey: a Perch policy document
+# adds a rule for each of the two contracts, and every owner call is signed by
+# the passkey through that rule, as the wallet would sign it. The G key then
+# only pays fees.
 #
 # Testnet only. Two throwaway key pairs, made fresh, funded by friendbot and
 # never saved under a name; the Stellar CLI's config lives in a scratch
@@ -31,13 +38,15 @@ RPC="https://soroban-testnet.stellar.org"
 own_registry=0
 keep=0
 gated=0
+nido_account=0
 for arg in "$@"; do
   case "$arg" in
     --own-registry) own_registry=1 ;;
     --keep) keep=1 ;;
     --gated) gated=1 ;;
+    --nido-account) nido_account=1 ;;
     -h | --help)
-      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     *) die "unknown argument: $arg" ;;
@@ -76,6 +85,7 @@ read -r READER_G READER_S < <(node "$here/name-record/keypair.mjs")
 for g in "$OWNER_G" "$READER_G"; do
   curl -fsS "$FRIENDBOT/?addr=$g" >/dev/null || die "friendbot could not fund $g"
 done
+OWNER="$OWNER_G"
 note "owner  $OWNER_G (publishes the name and the record)"
 note "reader $READER_G (looks the name up and writes)"
 
@@ -101,6 +111,42 @@ RECORDS="$(st "$OWNER_S" contract deploy --network "$NETWORK" \
 note "inbox records $RECORDS"
 note "https://stellar.expert/explorer/testnet/contract/$RECORDS"
 
+# Call CONTRACT.FN as the owner. Arguments in contract order: `owner`, or
+# NAME=KIND:VALUE with KIND str, bytes or u32.
+owner_invoke() { # contract fn [arg...]
+  local contract="$1" fn="$2" a
+  shift 2
+  if ((nido_account)); then
+    local specs=()
+    for a in "$@"; do
+      if [[ "$a" == owner ]]; then specs+=(owner); else specs+=("${a#*=}"); fi
+    done
+    NIDO_PAYER_SECRET="$OWNER_S" node "$here/name-record/nido-account.mjs" \
+      call "$work/nido-account.json" "$contract" "$fn" "${specs[@]}" >/dev/null
+  else
+    local named=()
+    for a in "$@"; do
+      if [[ "$a" == owner ]]; then
+        named+=(--owner "$OWNER")
+      else
+        named+=("--${a%%=*}" "${a#*:}")
+      fi
+    done
+    st "$OWNER_S" contract invoke --network "$NETWORK" --id "$contract" -- "$fn" \
+      "${named[@]}" >/dev/null
+  fi
+}
+
+if ((nido_account)); then
+  say "A Nido account owns the name: minted with a TEST-ONLY passkey"
+  OWNER="$(NIDO_PAYER_SECRET="$OWNER_S" node "$here/name-record/nido-account.mjs" \
+    mint "$work/nido-account.json")"
+  note "owner $OWNER (a Nido account; $OWNER_G only pays fees)"
+  NIDO_PAYER_SECRET="$OWNER_S" node "$here/name-record/nido-account.mjs" \
+    allow "$work/nido-account.json" "$REGISTRY" "$RECORDS" >/dev/null
+  note "its policy document now has a rule for each contract, signed by the passkey"
+fi
+
 say "The owner's inbox, its name and its record"
 # A local relay that checks write grants on testnet.
 relay_port="$(free_port)"
@@ -120,20 +166,18 @@ record_hex="$(nido_inbox --home "$owner_home" "${publish[@]}")"
 note "name $NAME"
 note "record ($((${#record_hex} / 2)) bytes): $(printf '%s' "$record_hex" | xxd -r -p)"
 
-st "$OWNER_S" contract invoke --network "$NETWORK" --id "$REGISTRY" -- \
-  register --owner "$OWNER_G" --name "$NAME" >/dev/null
+owner_invoke "$REGISTRY" register owner "name=str:$NAME"
 note "registered $NAME to the owner"
-st "$OWNER_S" contract invoke --network "$NETWORK" --id "$RECORDS" -- \
-  set --owner "$OWNER_G" --record "$record_hex" >/dev/null
+owner_invoke "$RECORDS" set owner "record=bytes:$record_hex"
 note "published the record next to it"
 
 say "Somebody else looks the name up on chain"
 found="$(st "$READER_S" contract invoke --network "$NETWORK" --id "$RECORDS" --send=no -- \
   lookup --name "$NAME")"
-[[ "$(jq -r '.[0]' <<<"$found")" == "$OWNER_G" ]] || die "lookup returned $found"
+[[ "$(jq -r '.[0]' <<<"$found")" == "$OWNER" ]] || die "lookup returned $found"
 found_hex="$(jq -r '.[1]' <<<"$found")"
 [[ "$found_hex" == "$record_hex" ]] || die "the record on chain is not the one published"
-note "lookup($NAME) -> owner $OWNER_G and the published record"
+note "lookup($NAME) -> owner $OWNER and the published record"
 
 expect_messages=1
 send_as() { # token-or-empty text
@@ -147,9 +191,8 @@ send_as() { # token-or-empty text
 if ((gated)); then
   say "Gated: the owner grants two contacts, each with a token of their own"
   grant_on_chain() { # verb json
-    st "$OWNER_S" contract invoke --network "$NETWORK" --id "$RECORDS" -- "$1" \
-      --owner "$OWNER_G" --mailbox "$(jq -r .mailbox <<<"$2")" \
-      --token_hash "$(jq -r .token_hash <<<"$2")" >/dev/null
+    owner_invoke "$RECORDS" "$1" owner "mailbox=bytes:$(jq -r .mailbox <<<"$2")" \
+      "token_hash=bytes:$(jq -r .token_hash <<<"$2")"
   }
   reader="$(nido_inbox --home "$owner_home" name grant "$NAME" --label reader)"
   other="$(nido_inbox --home "$owner_home" name grant "$NAME" --label other)"
@@ -191,20 +234,20 @@ grep -q "found you by name" <<<"$out" || die "the message did not open"
 if ((keep)); then
   say "Kept: $NAME stays registered and its record published"
   note "owner secret (throwaway, testnet): $OWNER_S"
+  if ((nido_account)); then
+    note "owner account $OWNER, passkey key (TEST-ONLY): $(jq -r .privateKey "$work/nido-account.json")"
+  fi
 else
   say "Clean up: clear the record and release the name"
-  st "$OWNER_S" contract invoke --network "$NETWORK" --id "$RECORDS" -- \
-    clear --owner "$OWNER_G" >/dev/null
-  st "$OWNER_S" contract invoke --network "$NETWORK" --id "$REGISTRY" -- \
-    release --owner "$OWNER_G" >/dev/null
+  owner_invoke "$RECORDS" clear owner
+  owner_invoke "$REGISTRY" release owner
   after="$(st "$READER_S" contract invoke --network "$NETWORK" --id "$RECORDS" --send=no -- \
     lookup --name "$NAME")"
   [[ "$after" == "null" ]] || die "after release, lookup returned $after"
   note "lookup($NAME) -> null"
 fi
 
-if ((gated)); then
-  say "PASS: name record on testnet, writes gated by grants on chain"
-else
-  say "PASS: name record on testnet"
-fi
+summary="name record on testnet"
+((gated)) && summary+=", writes gated by grants on chain"
+((nido_account)) && summary+=", owned by a Nido account"
+say "PASS: $summary"

@@ -8,8 +8,7 @@
 
 1. At 08:00: follow MORNING.md from step 0.
 2. Grants held by a contact's key rather than a bearer token (REPORT.md, Could work).
-3. A name record owned by a Nido C account, signed with its passkey (the contract already takes any owner address).
-4. A real passkey PRF for the demo (REPORT.md, Could work).
+3. A real passkey PRF for the demo (REPORT.md, Could work).
 
 ## How to check where things stand
 
@@ -18,5 +17,6 @@ scripts/morning-rehearsal.sh          # every runbook step against local stand-i
 scripts/test-cloudflare-teardown.sh   # Cloudflare tooling against the mock
 scripts/name-record-testnet.sh        # a name record on testnet (throwaway keys)
 scripts/name-record-testnet.sh --gated  # ...with writes gated by grants on chain
+scripts/name-record-testnet.sh --gated --nido-account  # ...owned by a passkey Nido account
 scripts/doctor.sh
 ```

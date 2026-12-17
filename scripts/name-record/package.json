@@ -2,8 +2,10 @@
   "name": "nido-name-record-testnet",
   "private": true,
   "type": "module",
-  "description": "Throwaway testnet keys for scripts/name-record-testnet.sh.",
+  "description": "Throwaway testnet keys and a TEST-ONLY passkey-owned Nido account for scripts/name-record-testnet.sh.",
   "devDependencies": {
+    "@noble/curves": "2.2.0",
+    "@stellar-registry/perch": "0.4.0",
     "@stellar/stellar-sdk": "15.1.0"
   }
 }
