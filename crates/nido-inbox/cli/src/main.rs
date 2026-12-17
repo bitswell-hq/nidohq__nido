@@ -440,7 +440,24 @@ fn inbox(home: &Home, only: Option<&str>, show_ct: bool, ack: bool, full: bool) 
                 );
             }
             match HpkeSealer.open(&pair.secret, &record.address.aad(), &m.blob) {
-                Ok(plain) => show_message(&plain, full),
+                Ok(plain) => {
+                    if show_ct {
+                        let subject = mail_parser::MessageParser::default()
+                            .parse(&plain)
+                            .and_then(|m| m.subject().map(str::to_string))
+                            .unwrap_or_default();
+                        let visible = !subject.is_empty()
+                            && m.blob
+                                .windows(subject.len())
+                                .any(|w| w == subject.as_bytes());
+                        println!(
+                            "    subject visible in what the relay holds: {}",
+                            if visible { "YES" } else { "no" }
+                        );
+                        println!("    opened with this device's alias key:");
+                    }
+                    show_message(&plain, full)
+                }
                 Err(e) => println!("    could not open: {e}"),
             }
             total += 1;
