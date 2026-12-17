@@ -105,6 +105,14 @@ pub struct Contact {
     pub devices: u32,
 }
 
+/// A file sent with a message; fetch its bytes with `attachmentBytes`.
+#[derive(uniffi::Record)]
+pub struct AttachmentInfo {
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+}
+
 #[derive(uniffi::Record)]
 pub struct Reaction {
     pub from_me: bool,
@@ -141,6 +149,7 @@ pub struct ChatMessage {
     pub delivered: bool,
     pub reply_to: Option<String>,
     pub reactions: Vec<Reaction>,
+    pub attachments: Vec<AttachmentInfo>,
     pub edited: bool,
     pub deleted: bool,
     /// Outgoing: the contact's receipt, if any.
@@ -255,6 +264,15 @@ impl From<nido_inbox_messaging::ChatMessage> for ChatMessage {
                 .map(|r| Reaction {
                     from_me: r.from_me,
                     emoji: r.emoji,
+                })
+                .collect(),
+            attachments: m
+                .attachments
+                .into_iter()
+                .map(|a| AttachmentInfo {
+                    name: a.name,
+                    mime: a.mime,
+                    size: a.size,
                 })
                 .collect(),
             edited: m.edited,
@@ -384,6 +402,41 @@ impl Messenger {
             .lock()
             .send_text(&contact, &text, reply_to.as_deref())?
             .id)
+    }
+
+    /// Send a file (up to 25 MiB) with `text` as its caption. Returns the
+    /// message's id.
+    pub fn send_file(
+        &self,
+        contact: String,
+        text: String,
+        file_name: String,
+        mime: String,
+        bytes: Vec<u8>,
+        reply_to: Option<String>,
+    ) -> Result<String> {
+        Ok(self
+            .lock()
+            .send_file(
+                &contact,
+                &text,
+                &file_name,
+                &mime,
+                &bytes,
+                reply_to.as_deref(),
+            )?
+            .id)
+    }
+
+    /// The bytes of file `index` of a message: fetched, opened and checked.
+    pub fn attachment_bytes(
+        &self,
+        contact: String,
+        message: String,
+        index: u32,
+    ) -> Result<Vec<u8>> {
+        let (_, bytes) = self.lock().attachment(&contact, &message, index as usize)?;
+        Ok(bytes)
     }
 
     /// React to a message with an emoji, or (none) take the reaction back.

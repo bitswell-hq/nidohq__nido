@@ -230,6 +230,22 @@ peer bob msg timer Alice off >/dev/null
 out="$(peer alice msg read)"
 expect_has "$out" "bob turned off disappearing messages" "Alice gets the timer change"
 
+step "a file: sealed on the relay, its key inside the message"
+python3 -I -c '
+import sys
+with open(sys.argv[1], "w") as f:
+    f.writelines(f"PLAINTEXT-MARKER line {i:010}\n" for i in range(100000))
+' "$WORK/photo.txt"
+photo="$(peer alice msg send bob --file "$WORK/photo.txt" "the view" | sent_id)"
+[[ -n "$photo" ]] || fail "no message id for the file"
+[[ "$(relay_holds PLAINTEXT-MARKER)" == no ]] || fail "the relay holds the file's plaintext (or the check failed)"
+log "ok: the relay holds the file sealed, in pieces: $(relay_blob_count) blob(s) waiting"
+out="$(peer bob msg read)"
+expect_has "$out" "^\[Alice\] the view \[file photo.txt, 3.1 MiB\]  #$photo" "Bob sees the file and its caption"
+peer bob msg save Alice "$photo" --out "$WORK/bob-photo.txt" >/dev/null
+cmp -s "$WORK/photo.txt" "$WORK/bob-photo.txt" || fail "Bob's copy differs"
+log "ok: Bob's copy is byte for byte the same"
+
 step "a second device for Alice, with her history"
 for who in alice2 alice3; do
   peer "$who" init --gateway "$RELAY_URL" --test-key --recovery-key-out "$WORK/$who.recovery" >/dev/null
@@ -241,6 +257,9 @@ expect_has "$out" "linked to your device .*: 1 contact(s), [1-9][0-9]* message(s
 out="$(peer alice2 msg history bob)"
 expect_has "$out" "\[bob\] four  #" "Bob's old messages are on the new device"
 expect_has "$out" "\[me\] one  #" "and so are Alice's"
+peer alice2 msg save bob "$photo" --out "$WORK/alice2-photo.txt" >/dev/null
+cmp -s "$WORK/photo.txt" "$WORK/alice2-photo.txt" || fail "the new device's copy of the file differs"
+log "ok: the new device opens the file from the transferred history"
 out="$(peer alice msg read)"
 expect_has "$out" "introduced to 1 contact" "the first device passes the new one's card to Bob"
 out="$(peer bob msg read)"

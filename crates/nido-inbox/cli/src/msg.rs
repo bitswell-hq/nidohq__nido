@@ -9,6 +9,8 @@
 //! nido-inbox msg react alice 1a2b3c4d 👍
 //! nido-inbox msg edit bob 5e6f7a8b "hello again"
 //! nido-inbox msg delete bob 5e6f7a8b
+//! nido-inbox msg send bob --file photo.jpg "the view"
+//! nido-inbox msg save alice 1a2b3c4d --out photo.jpg
 //! nido-inbox msg timer bob 1d         # disappearing messages (off by default)
 //! nido-inbox msg receipts off         # read receipts (on by default)
 //! nido-inbox msg remove alice         # cut someone off
@@ -63,11 +65,25 @@ pub enum MsgCommand {
     /// Send a message.
     Send {
         contact: String,
-        #[arg(required = true, num_args = 1..)]
+        #[arg(required_unless_present = "file", num_args = 0..)]
         text: Vec<String>,
         /// Reply to this message (its id or a prefix of it).
         #[arg(long)]
         reply: Option<String>,
+        /// Attach this file (up to 25 MiB); the text is its caption.
+        #[arg(long)]
+        file: Option<PathBuf>,
+    },
+    /// Save a file someone sent: fetch it, open it, check it.
+    Save {
+        contact: String,
+        message: String,
+        /// Where to write it (default: its name, in the current directory).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Which of the message's files, from 0.
+        #[arg(long, default_value_t = 0)]
+        index: usize,
     },
     /// React to a message, or take your reaction back with --remove.
     React {
@@ -180,7 +196,43 @@ fn line(who: &str, m: &ChatMessage) -> String {
         .as_deref()
         .map(|r| format!("(re {}) ", short(r)))
         .unwrap_or_default();
-    format!("[{who}] {reply}{}  {}", m.text, short(&m.id))
+    let files: String = m
+        .attachments
+        .iter()
+        .map(|a| format!(" [file {}, {}]", a.name, size(a.size)))
+        .collect();
+    format!("[{who}] {reply}{}{files}  {}", m.text, short(&m.id))
+}
+
+fn size(bytes: u64) -> String {
+    match bytes {
+        b if b >= 1 << 20 => format!("{:.1} MiB", b as f64 / f64::from(1 << 20)),
+        b if b >= 1 << 10 => format!("{:.1} KiB", b as f64 / f64::from(1 << 10)),
+        b => format!("{b} B"),
+    }
+}
+
+/// A file's type from its extension; the receiver only displays it.
+fn mime(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("png") => "image/png",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("heic") => "image/heic",
+        Some("mp4") => "video/mp4",
+        Some("mov") => "video/quicktime",
+        Some("m4a") => "audio/mp4",
+        Some("mp3") => "audio/mpeg",
+        Some("pdf") => "application/pdf",
+        Some("txt" | "md") => "text/plain",
+        _ => "application/octet-stream",
+    }
 }
 
 fn describe(u: &Update) -> String {
@@ -349,11 +401,38 @@ pub fn run(home: &Home, command: MsgCommand) -> Res<()> {
             contact,
             text,
             reply,
+            file,
         } => {
-            let sent = m
-                .send_text(&contact, &text.join(" "), reply.as_deref())
-                .map_err(e)?;
+            let text = text.join(" ");
+            let sent = match file {
+                Some(path) => {
+                    let bytes = std::fs::read(&path)
+                        .map_err(|err| format!("reading {}: {err}", path.display()))?;
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+                    m.send_file(&contact, &text, name, mime(&path), &bytes, reply.as_deref())
+                        .map_err(e)?
+                }
+                None => m.send_text(&contact, &text, reply.as_deref()).map_err(e)?,
+            };
             println!("sent to {contact} {}", short(&sent.id));
+        }
+        MsgCommand::Save {
+            contact,
+            message,
+            out,
+            index,
+        } => {
+            let (attachment, bytes) = m.attachment(&contact, &message, index).map_err(e)?;
+            let path = out.unwrap_or_else(|| PathBuf::from(&attachment.name));
+            std::fs::write(&path, &bytes)
+                .map_err(|err| format!("writing {}: {err}", path.display()))?;
+            println!(
+                "saved {} ({}, {}) to {}",
+                attachment.name,
+                attachment.mime,
+                size(attachment.size),
+                path.display()
+            );
         }
         MsgCommand::React {
             contact,

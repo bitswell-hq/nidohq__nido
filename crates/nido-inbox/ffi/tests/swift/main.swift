@@ -63,6 +63,14 @@ do {
     let edited = bob.history(contact: "Alice").first { $0.id == lunch }
     check(edited?.text == "lunch at 1?" && edited?.edited == true, "Bob sees the edit")
 
+    // A file: sealed on the relay, the key in the message.
+    let photo = Data((0..<300_000).map { UInt8($0 % 251) })
+    let fileId = try alice.sendFile(contact: "bob", text: "a photo", fileName: "photo.bin",
+                                    mime: "application/octet-stream", bytes: photo, replyTo: nil)
+    let withFile = try bob.poll().messages.first { $0.id == fileId }
+    check(withFile?.attachments.first?.size == UInt64(photo.count), "Bob sees the file's size")
+    check(try bob.attachmentBytes(contact: "Alice", message: fileId, index: 0) == photo, "Bob opens the file")
+
     try bob.removeContact(contact: "Alice")
     do {
         _ = try alice.send(contact: "bob", text: "are you there?")

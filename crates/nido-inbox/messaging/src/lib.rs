@@ -17,6 +17,7 @@
 //! kept by the app on phones) and writes it after every change, so sessions
 //! survive restarts.
 
+pub mod blob;
 pub mod card;
 pub mod chat;
 pub mod crypto;
@@ -27,7 +28,7 @@ pub mod olm;
 mod payload;
 mod store;
 
-pub use chat::{ChatMessage, Reaction, ReceiptKind, Update};
+pub use chat::{Attachment, ChatMessage, Reaction, ReceiptKind, Update};
 pub use error::{Error, Result};
 pub use link::History;
 pub use messenger::{ContactInfo, DeviceInfo, Messenger, Sent};
